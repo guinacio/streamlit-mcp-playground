@@ -8,7 +8,6 @@ const PLAIN = new Set(["class", "title", "role", "alt", "colspan"]);
 const FLAGS = new Set(["hidden", "disabled"]);
 const SIZES = new Set(["left", "width", "second"]);
 const IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
-const LATE = 1000; // ms, as in style.css
 const seen = new Set(); // questions that were scrolled into view
 
 // The page draws itself again with a timer of Streamlit. When a click arrives at a bad moment, that timer can get lost.
@@ -24,6 +23,47 @@ window._mcpWatch = setInterval(() => {
   life.at = performance.now();
   life.look();
 }, 1000);
+
+// An MCP App can move what is around it, and can make a question come and go. So a click that was meant for something
+// else could land on a button that decides. While an app is open, such a button works only after all of them stayed in
+// their places for a moment. It looks grey until then, see style.css.
+const STILL = 1000; // ms
+const DECIDES =
+  ".decide :is(button, a), .asks button, .told button, .out .btn, .app-head button, [class*='st-key-asked-'] button";
+const HARMLESS = "[class*='st-key-decline-'], [class*='st-key-cancel-']";
+const guard = (window._mcpGuard ||= { at: -STILL, seen: -STILL, places: [] });
+function checkPlaces() {
+  const now = performance.now();
+  if (document.querySelector("iframe.mcp-app, .st-key-app-asks :is(.decide, .head)")) guard.seen = now;
+  else if (now - guard.seen > STILL) {
+    guard.places = [];
+    return false;
+  }
+  const places = [...document.querySelectorAll(DECIDES)].map((el) => {
+    const { left, top } = el.getBoundingClientRect();
+    return [JSON.stringify(el._act) ?? el.textContent, left, top]; // in the window, so scrolling counts too
+  });
+  const same = ([name, left, top], [other, x, y]) => name === other && Math.abs(left - x) < 4 && Math.abs(top - y) < 4;
+  if (places.length !== guard.places.length || !places.every((one, n) => same(one, guard.places[n]))) {
+    Object.assign(guard, { at: now, places });
+  }
+  return now - guard.at < STILL;
+}
+clearInterval(window._mcpPlaces);
+window._mcpPlaces = setInterval(() => document.documentElement.toggleAttribute("data-wait", checkPlaces()), 100);
+function tooEarly(event) {
+  const el = event.target.closest?.(DECIDES);
+  if (!el || el.closest(HARMLESS)) return;
+  const [verb, , answer] = el._act ?? ["answer", "", "accept"]; // without one it is a button of Streamlit, or a link
+  if (!["app", "app_allow"].includes(verb) && !(verb === "answer" && answer === "accept")) return;
+  if (!checkPlaces()) return;
+  event.preventDefault(); // also for a link
+  event.stopImmediatePropagation();
+}
+const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick"];
+if (window._mcpEarly) for (const type of PRESSES) window.removeEventListener(type, window._mcpEarly, true);
+window._mcpEarly = tooEarly;
+for (const type of PRESSES) window.addEventListener(type, tooEarly, true);
 
 function setAttributes(el, tag, attributes) {
   const old = el._attributes || {};
@@ -69,7 +109,6 @@ function build(node) {
   }
   const el = document.createElement(TAGS.has(tag) ? tag : "span");
   el._tag = tag;
-  el._born = performance.now();
   setAttributes(el, tag, attributes);
   for (const child of children) el.appendChild(build(child));
   return el;
@@ -104,6 +143,7 @@ function look(root) {
       if (seen.has(value)) return;
       seen.add(value);
     } else if (!first && el.getBoundingClientRect().top > innerHeight + 160) return;
+    if (el.closest(".st-key-app-asks")) return; // is on screen anyway, and nothing may move because of it
     document.fonts.ready.then(() => setTimeout(() => el.scrollIntoView({ block: "nearest" }), 120));
   });
 }
@@ -149,8 +189,6 @@ export default function ({ data, parentElement, setTriggerValue }) {
     let el = event.target;
     while (el && el !== root && !el._act) el = el.parentNode;
     if (!el || el === root || el.disabled) return;
-    // A question of an MCP App. Its buttons work after a moment, so a click for something else does not answer it.
-    if (performance.now() - (el.closest(".late")?._born ?? -LATE) < LATE) return;
     if (["call", "server"].includes(el._act[0])) opener = el;
     if (el._act[0] === "close" && opener) setTimeout(() => opener?.isConnected && opener.focus(), 50);
     setTriggerValue("act", el._act);

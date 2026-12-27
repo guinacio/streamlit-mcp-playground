@@ -42,6 +42,7 @@ def main() -> None:
     state.page = page.title.lower()
     frame.sidebar()
     frame.nav(state.page)
+    space.apps.draw(state.page, st.context.theme.type or "light")
     apps.questions()
     page.run()
     if state.adding:

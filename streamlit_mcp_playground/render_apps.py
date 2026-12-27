@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .render import STATUS, clip, tile, whole
+from .security import visible
 from .types import AppStep, AppView, Ask, ServerView, ToolCall
 from .ui.view import Node, button, h, icon
 
@@ -23,14 +24,19 @@ def offers(calls: list[ToolCall], why_not: str) -> Node | None:
     if why_not:
         return h("p", {"class": "quiet told"}, f"{_names(calls)} an app. {why_not}")
     rows = (
-        h("p", {"class": "told"}, h("code", {}, call.tool), "has an app from the server.", offer(call, ""))
+        h("p", {"class": "told"}, h("code", {}, _name(call.tool)), "has an app from the server.", offer(call, ""))
         for call in calls
     )
     return h("div", {}, tuple(rows))
 
 
+def _name(tool: str) -> str:
+    """Hidden characters in it could turn the words of this app around."""
+    return visible(clip(tool, 80), lines=False)
+
+
 def _names(calls: list[ToolCall]) -> str:
-    names = list(dict.fromkeys(call.tool for call in calls))
+    names = list(dict.fromkeys(_name(call.tool) for call in calls))
     return f"{', '.join(names)} {'has' if len(names) == 1 else 'have'}"
 
 
@@ -51,7 +57,7 @@ def head(app: AppView, view: ServerView | None) -> Node:
             h(
                 "div",
                 {},
-                h("h2", {}, h("code", {}, app.call.tool)),
+                h("h2", {}, h("code", {}, _name(app.call.tool))),
                 h("p", {}, f"From the server {app.call.server}. Not part of this app. Do not type a password here."),
             ),
             button("btn", ["app", app.call.id], "Start again") if ended else None,
@@ -92,7 +98,7 @@ def _step(step: AppStep) -> Node:
     return h(
         "div",
         {"class": f"line {call.status}"},
-        button("link", ["call", call.id], call.tool),
+        button("link", ["call", call.id], _name(call.tool)),
         h("span", {}, STATUS[call.status]),
         button("link", ["cancel", call.id], "Stop") if call.status == "running" else None,
     )
@@ -103,7 +109,7 @@ def message(ask: Ask, view: ServerView | None) -> Node:
     about = f"The app of the server {ask.server} wrote this for the model. You can change it before you send it."
     return h(
         "section",
-        {"class": "decide late", "focus": ask.id},
+        {"class": "decide", "focus": ask.id},
         h("header", {}, tile(view), h("div", {}, h("h3", {}, "Put a message in the message box?"), h("p", {}, about))),
         whole({"message": ask.message}),
         h(

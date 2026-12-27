@@ -6,11 +6,12 @@ import itertools
 import json
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from streamlit_mcp_playground import agent, apps, bridge
+from streamlit_mcp_playground import agent, apps, bridge, render_apps
 from streamlit_mcp_playground.sandbox import Sandbox, connections, domains, policy
 from streamlit_mcp_playground.security import Refused
 from streamlit_mcp_playground.types import Answer, Domains, ToolCall
@@ -64,6 +65,12 @@ class View:
         found = self.ask("ui/initialize", appInfo={}, appCapabilities={}, protocolVersion="x")["result"]
         self.send(method="ui/notifications/initialized")
         return found
+
+    def goodbye(self) -> dict:
+        """The app hears that it ends, and is done."""
+        bye = until(lambda: next((m for m in self.messages() if m.get("method") == "ui/resource-teardown"), None))
+        self.send(id=bye["id"], result={})
+        return bye
 
     def reply(self, action: str = "accept"):
         ask = until(lambda: next((a for a in self.space.asks() if a.app), None))
@@ -122,7 +129,8 @@ def test_domains_are_checked_and_shown(ready: Workspace) -> None:
     assert len(facts["sha256"]) == 64
     assert facts["allowed"] == []
     ready.apps.allow(app.id)
-    assert app.view.allowed == app.view.wants
+    app.goodbye()
+    until(lambda: app.view.allowed == app.view.wants)
     assert app.view.mount is None  # it starts again, in a new frame with the new policy
     html = app.messages()[0]["params"]["html"]
     assert "connect-src https://good.example.com wss://s.example.com;" in html
@@ -457,6 +465,8 @@ def test_what_ends_with_the_app(ready: Workspace, way: str) -> None:
     }[way]()
     until(lambda: not ready.asks())
     if way == "disconnect":
+        assert app.goodbye()["params"]["reason"] == "apps was disconnected."
+        until(lambda: app.view.status == "ended")
         assert (app.view.status, app.view.why) == ("ended", "apps was disconnected.")
         with pytest.raises(Refused):
             ready.apps.show(app.call)
@@ -514,3 +524,51 @@ def test_the_export_has_no_page_and_no_second_copy(ready: Workspace) -> None:
     assert "result" not in data["manual_calls"][0]["app"]
     assert "<script>" not in ready.export()
     assert app.view
+
+
+# What the review found ------------------------------------------------------------------------------------------
+
+
+def test_a_request_in_the_last_report_does_not_run(ready: Workspace) -> None:
+    app = View(ready)
+    call = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "change"}})
+    app.report(call, *["null"] * (bridge.MAX_REFUSED + 1))
+    assert app.view.status == "ended"
+    time.sleep(0.3)
+    assert not ready.asks()
+    assert not [s.call for s in app.view.steps if s.call]
+
+
+def test_an_app_cannot_push_calls_out_of_the_list(ready: Workspace, monkeypatch) -> None:
+    monkeypatch.setattr("streamlit_mcp_playground.workspaces.KEPT", 5)
+    monkeypatch.setitem(bridge.PER_MINUTE, "calls", 100)
+    app = View(ready)
+    number = app.request("tools/call", name="change")
+    app.reply()
+    app.answer(number)
+    for _ in range(12):
+        app.ask("tools/call", name="changes")
+    data = json.loads(ready.export())
+    assert [c["tool"] for c in data["manual_calls"]] == ["view"]
+    assert [c["tool"] for c in data["app_calls"]] == ["change"] + ["changes"] * 4
+
+
+def test_clear_tells_the_apps_of_the_chat_only(ready: Workspace) -> None:
+    app = View(ready)
+    ready.clear()
+    time.sleep(0.2)
+    assert app.view.status == "open"
+
+
+def test_a_large_result_and_a_long_list_of_domains(ready: Workspace, monkeypatch) -> None:
+    monkeypatch.setattr(bridge, "MAX_ANSWER", 1000)
+    app = View(ready, start=False, text="x" * 2000)
+    assert "too large" in app.view.why
+    assert domains(["no"] * 200 + ["https://a.example.com"]) == ()
+
+
+def test_names_of_tools_cannot_turn_the_words_around() -> None:
+    info = ToolCall("1", "s", "a\u202eb" + "x" * 500, {}, "person", "done", datetime.now(UTC), "read")
+    text = str(render_apps.offers([info], "")) + str(render_apps.offers([info], "Not here."))
+    assert "\u202e" not in text
+    assert "x" * 100 not in text

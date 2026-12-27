@@ -409,18 +409,13 @@ def trace(
 # Questions for the person -------------------------------------------------------------------------------------
 
 
-def _decide(ask: Ask) -> str:
-    """The buttons of a "late" one work only after a moment. A click for an app must not answer its question."""
-    return "decide late" if ask.app else "decide"
-
-
 def approval(ask: Ask, view: ServerView | None) -> Node:
     tool = ask.tool or ToolInfo("", "", "", {})
     kind = kind_of(tool)
     by = "An app of this server asks for it. " if ask.app else ""
     return h(
         "section",
-        {"class": _decide(ask), "focus": ask.id},
+        {"class": "decide", "focus": ask.id},
         h(
             "header",
             {},
@@ -498,7 +493,7 @@ def visit(ask: Ask, view: ServerView | None) -> Node:
     opened = None if sign_in else ["answer", ask.id, "accept"]
     return h(
         "section",
-        {"class": _decide(ask), "focus": ask.id},
+        {"class": "decide", "focus": ask.id},
         h(
             "header",
             {},

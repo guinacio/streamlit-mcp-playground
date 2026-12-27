@@ -54,9 +54,9 @@ def test_the_example_over_stdio_and_http(library):
     assert [t.name for t in view.tools][:2] == ["search_books", "list_loans"]
     assert (len(view.tools), len(view.resources), len(view.prompts)) == (
         7,
-        6,
+        7,
         2,
-    )  # the files of the skill are resources too
+    )  # the files of the skill and the page of the app are resources too
 
     call = run(space, name, "search_books", query="cities", limit=2)
     assert (call.status, call.schema_ok, call.caller) == ("done", True, "person")

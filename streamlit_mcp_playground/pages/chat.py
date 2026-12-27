@@ -37,7 +37,7 @@ def page() -> None:
             _turn(number, turn, {v.server.name: v for v in servers}, last=number == len(turns) - 1)
         if not space.answering:
             view(render_skills.offered(len(space.offered_skills())), "skills-told")
-    apps.frames("chat")
+    apps.frames()
     if turns:
         _actions()
     # A key that changes with the panel would make a new, empty message box. The style looks for the panel instead.

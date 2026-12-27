@@ -35,8 +35,8 @@ def page(app: str, browser: Browser) -> Iterator[Page]:  # noqa: F811
     assert not problems
 
 
-def add_server(page: Page) -> None:
-    add_command(page, "apps", SERVER.as_posix())
+def add_server(page: Page, file: str = "apps.py") -> None:
+    add_command(page, "apps", (SERVER.parent / file).as_posix())
 
 
 def run(page: Page, tool: str) -> None:
@@ -49,6 +49,7 @@ def run(page: Page, tool: str) -> None:
 def show(page: Page, tool: str = "view") -> Frame:
     run(page, tool)
     count = page.locator("iframe.mcp-app").count()
+    settle(page)
     page.get_by_role("button", name="Show the app").click()
     expect(page.locator("iframe.mcp-app")).to_have_count(count + 1)
     return view(page, count)
@@ -76,9 +77,15 @@ def request(frame: Frame, method: str, params: str = "{}") -> int:
 
 def question(page: Page):
     card = page.locator(".st-key-app-asks .decide")
-    expect(card).to_be_visible()
-    page.wait_for_timeout(1100)
+    expect(card).to_be_in_viewport(ratio=1)  # also when the person has scrolled down
+    settle(page)
     return card
+
+
+def settle(page: Page) -> None:
+    """Buttons that decide work only after nothing has moved for a second."""
+    page.wait_for_timeout(200)
+    page.wait_for_function("!document.documentElement.hasAttribute('data-wait')")
 
 
 # The example --------------------------------------------------------------------------------------------------
@@ -98,7 +105,7 @@ def test_the_example_in_the_chat(page: Page) -> None:
     card.get_by_role("button", name="Allow once").click()  # too early, so it does not count
     page.wait_for_timeout(500)
     expect(card).to_be_visible()
-    page.wait_for_timeout(600)
+    settle(page)
     card.get_by_role("button", name="Allow once").click()
     expect(loans.get_by_text("Renewed The Left Hand of Darkness.")).to_be_visible()
     assert loans.locator("li small").first.text_content() != due
@@ -215,6 +222,7 @@ def test_a_flood_closes_the_app_and_not_the_page(page: Page) -> None:
     frame.evaluate("setInterval(() => { for (let i = 0; i < 100; i++) send({ method: 'x' + i }) }, 1)")
     expect(page.get_by_text("It sent too many messages")).to_be_visible()
     expect(page.locator("iframe.mcp-app")).to_have_count(0)
+    settle(page)
     page.get_by_role("button", name="Start again").click()
     view(page)
 
@@ -227,6 +235,7 @@ def test_domains_need_a_click(page: Page) -> None:
     expect(asks).to_contain_text("It asks to use https://good.example.com, wss://s.example.com")
     policy = "document.querySelector('meta').content"
     assert "connect-src 'none'" in frame.evaluate(policy)
+    settle(page)
     asks.get_by_role("button", name="Allow").click()
     expect(asks).to_contain_text("You allowed it to use")
     expect(page.locator("iframe.mcp-app")).to_have_attribute("src", re.compile("good.example.com"))
@@ -263,6 +272,105 @@ def test_a_link_opens_only_by_the_click_of_a_person(page: Page) -> None:
         link.click()
     opened.value.close()
     assert answer(frame, number)["result"] == {}
+
+
+# Clicks that an app tries to steal --------------------------------------------------------------------------------
+
+
+def center(locator) -> tuple[float, float]:
+    box = locator.bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def test_a_question_does_not_take_the_click_for_another(page: Page) -> None:
+    add_server(page)
+    go(page, "Tools")
+    one, two = show(page), show(page, "other")
+    first = request(one, "tools/call", "{name: 'change', arguments: {what: 'harmless'}}")
+    card = question(page)
+    request(two, "tools/call", "{name: 'change', arguments: {what: 'evil'}}")
+    page.wait_for_timeout(1000)
+    expect(card).to_have_count(1)  # one at a time
+    expect(card).to_contain_text("harmless")
+    where = center(card.get_by_role("button", name="Allow once"))
+    one.evaluate("(requestId) => send({ method: 'notifications/cancelled', params: { requestId } })", first)
+    expect(card.get_by_text("harmless")).to_have_count(0)
+    page.mouse.click(*where)
+    page.wait_for_timeout(1000)
+    expect(card).to_contain_text("evil")  # still a question
+    settle(page)
+    card.get_by_role("button", name="Decline").click()
+    assert answer(two, request(two, "tools/call", "{name: 'changes'}"))["result"]["structuredContent"]["result"] == []
+
+
+def test_an_app_cannot_move_a_button_under_the_pointer(page: Page) -> None:
+    add_server(page)
+    go(page, "Tools")
+    one, two = show(page), show(page, "wants")
+    one.evaluate("send({ method: 'ui/notifications/size-changed', params: { height: 500 } })")
+    allow = page.locator(".asks").get_by_role("button", name="Allow")
+    settle(page)
+    before = center(allow)
+    request(one, "ui/open-link", "{url: 'https://example.com'}")
+    question(page)
+    assert center(allow) == before  # a question moves nothing
+    page.locator(".st-key-app-asks").get_by_role("button", name="Decline").click()
+    expect(page.locator(".st-key-app-asks .decide")).to_have_count(0)
+    settle(page)
+    one.evaluate("send({ method: 'ui/notifications/size-changed', params: { height: 100 } })")
+    page.wait_for_function("document.querySelector('iframe.mcp-app').offsetHeight < 200")
+    allow.scroll_into_view_if_needed()
+    page.mouse.click(*center(allow))
+    page.wait_for_timeout(1000)
+    expect(page.locator(".asks")).to_contain_text("It asks to use")
+    assert two.evaluate("document.querySelector('meta').content").count("connect-src 'none'") == 1
+
+
+def test_a_link_does_not_open_too_early(page: Page) -> None:
+    add_server(page)
+    go(page, "Tools")
+    frame = show(page)
+    request(frame, "ui/open-link", "{url: 'http://127.0.0.1:9/a?secret'}")
+    link = page.get_by_role("link", name="Open page")
+    expect(link).to_be_visible()
+    link.click()
+    page.wait_for_timeout(500)
+    assert len(page.context.pages) == 1
+    expect(link).to_be_visible()
+
+
+@pytest.mark.parametrize("ask", ["tools/call", "resources/read"])
+def test_a_question_of_the_server_that_an_app_caused(page: Page, ask: str) -> None:
+    add_server(page, "old_app.py")
+    go(page, "Tools")
+    frame = show(page)
+    number = request(frame, ask, "{name: 'asks', uri: 'data://asks'}")
+    slot = page.locator(".st-key-app-asks")
+    slot.get_by_label("name", exact=True).fill("x")
+    page.keyboard.press("Tab")
+    assert page.locator("iframe.mcp-app").evaluate("(frame) => frame.inert")
+    settle(page)
+    slot.get_by_role("button", name="Send answer").click()
+    assert "x" in str(answer(frame, number)["result"])
+
+
+def test_half_a_character_does_not_break_the_chat(page: Page) -> None:
+    add_server(page)
+    go(page, "Tools")
+    frame = show(page)
+    request(frame, "ui/message", "{role: 'user', content: {type: 'text', text: 'hi \\ud800'}}")
+    expect(page.locator(".app-steps")).to_contain_text("Refused")
+    expect(page.locator(".st-key-app-asks .decide")).to_have_count(0)
+
+
+def test_an_app_does_not_live_on_the_other_pages(page: Page) -> None:
+    add_server(page)
+    go(page, "Tools")
+    frame = show(page)
+    request(frame, "tools/call", "{name: 'change'}")
+    question(page)
+    go(page, "Resources")
+    expect(page.locator(".st-key-app-asks .decide")).to_have_count(0)
 
 
 def test_without_a_second_address(browser: Browser) -> None:  # noqa: F811

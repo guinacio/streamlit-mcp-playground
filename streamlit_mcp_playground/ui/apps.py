@@ -30,20 +30,22 @@ def questions() -> None:
     from . import parts
 
     with st.container(key="app-asks"):
-        for ask in workspace().asks():
-            if of_app(ask):
-                parts.question(ask)
+        if ask := next(filter(of_app, workspace().asks()), None):  # one, so that none moves into the place of another
+            parts.question(ask)
 
 
 def of_app(ask: Ask) -> bool:
     """Whether an app is behind this question. A server can also ask while a call of an app runs."""
-    call = workspace().call(ask.call_id or "")
-    return ask.app or (call is not None and call.caller == "app")
+    if ask.app:
+        return True
+    if ask.call_id is None:  # on an older connection nobody knows the cause. It can be an app that reads a resource.
+        return ask.kind in {"form", "url"} and any(a.call.server == ask.server for a in workspace().apps.views())
+    call = workspace().call(ask.call_id)
+    return call is not None and call.caller == "app"
 
 
-def frames(page: str) -> None:
+def frames() -> None:
     """The apps of this page. Each has its own place, also an empty one: a frame that moves would start again."""
-    workspace().apps.draw(page, st.context.theme.type or "light")
     views = {app.slot: app for app in workspace().apps.views()}
     for slot in range(MAX_OPEN):
         with st.container(key=f"app-{slot}"):
@@ -76,7 +78,7 @@ def _frame(app: AppView) -> None:
         "mount": app.mount,
         "seen": app.seen,
         "messages": [list(item) for item in app.messages],
-        "inert": any(map(of_app, workspace().asks())),
+        "inert": any(of_app(ask) or ask.server == app.call.server for ask in workspace().asks()),
         "hold": bool(state.adding or state.setup),
     }
     component = st.components.v2.component("mcp_app", js=_script(), isolate_styles=False)

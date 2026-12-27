@@ -32,7 +32,7 @@ def page() -> None:
             parts.loose_questions()
             _form(server, tool)
             _outcome(server, tool)
-        apps.frames("tools")
+        apps.frames()
     return parts.panel()
 
 

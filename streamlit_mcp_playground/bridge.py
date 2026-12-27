@@ -7,6 +7,7 @@ which only count it. A message that is not in the list below is refused. See doc
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import re
@@ -88,7 +89,7 @@ class App:
         self._asks: set[str] = set()
         self._times: dict[str, deque[float]] = {name: deque() for name in PER_MINUTE}
         self._refusals = 0
-        self._goodbye: asyncio.Event = asyncio.Event()
+        self._goodbye = asyncio.Event()
         self._timer: asyncio.TimerHandle | None = None
 
     @property
@@ -125,6 +126,8 @@ class App:
         try:
             result = await self.connection.read_raw(self.source.uri, LOAD_LIMIT)
             self.page = apps.page(result, self.source, self.connection.view)
+            if len(json.dumps(self.source.result)) > MAX_ANSWER:
+                raise Refused("The result of the call is too large for an app.")
         except Exception as error:
             return self.end(f"The app could not be read. {self._home.clean(explain(error)[1])}")
         if self.status == "loading":
@@ -133,9 +136,10 @@ class App:
             self._start()
         return None
 
-    def allow(self) -> None:
+    async def allow(self) -> None:
         """The person lets the app load what it asked for. It starts again, with the new rules."""
-        if self.status == "open" and self.page:
+        if self.status == "open" and self.page and await self.say_goodbye("It starts again."):
+            self.status = "open"
             self.allowed = self.page.wants
             names = dict.fromkeys((*self.allowed.connect, *self.allowed.resource))
             self._home.note(self.call.id, self.page.facts | {"allowed": list(names)})
@@ -173,19 +177,21 @@ class App:
                 self._timer.cancel()
             self._home.changed()
 
-    async def say_goodbye(self) -> None:
-        """The specification wants the host to tell an app before it goes, and to wait for a moment."""
-        if self.status == "open" and self._ready:
-            self.status = "closing"
-            self._let_go()
-            self._send(
-                {"id": "goodbye", "method": "ui/resource-teardown", "params": {"reason": "The person closed it."}}
-            )
-            try:
+    async def say_goodbye(self, reason: str) -> bool:
+        """The specification wants the host to tell an app before it goes, and to wait for a moment.
+
+        False when the app has ended in another way, or somebody else already waits.
+        """
+        if self.status in {"closing", "ended"}:
+            return False
+        running, self.status = self.status == "open" and self._ready, "closing"
+        self._let_go()
+        if running:
+            self._goodbye.clear()
+            self._send({"id": "goodbye", "method": "ui/resource-teardown", "params": {"reason": reason}})
+            with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._goodbye.wait(), GOODBYE)
-            except TimeoutError:
-                pass
-        self.end("")
+        return self.status == "closing"
 
     # Messages -------------------------------------------------------------------------------------------------
 
@@ -227,6 +233,7 @@ class App:
             return self.end(STOPPED["flood"])
         try:
             message = json.loads(text)
+            json.dumps(message, ensure_ascii=False).encode()  # half of a character would stop the page that shows it
         except (ValueError, RecursionError):
             message = None
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -309,6 +316,8 @@ class App:
         async def run() -> None:
             mine = asyncio.current_task()
             answer: dict[str, Any] | Answered
+            if self._work.get(key) is not mine:
+                return  # the app ended before this began
             try:
                 answer = await work[method](params)
             except Answered as error:
@@ -433,6 +442,8 @@ class App:
 
     async def ask(self, ask: Ask) -> bool:
         """Put one question to the person. An app has only one at a time."""
+        if self.status != "open":
+            raise Answered(-32000, "The app has ended.")
         if self._asks:
             raise Answered(-32000, "Another question of this app is open.")
         self._limit("questions")
@@ -495,19 +506,14 @@ class Apps:
     def allow(self, app_id: str) -> None:
         async def work() -> None:
             if app := self._open.get(app_id):
-                app.allow()
+                self._space.keep_task(asyncio.create_task(app.allow()))
 
         self._space.do(work())
 
     def close(self, app_id: str) -> None:
         async def work() -> None:
             if app := self._open.get(app_id):
-                self._space.keep_task(asyncio.create_task(leave(app)))
-
-        async def leave(app: App) -> None:
-            await app.say_goodbye()
-            self._open.pop(app.id, None)
-            self.changed()
+                self._leave(app, "The person closed it.")
 
         self._space.do(work())
 
@@ -525,13 +531,28 @@ class Apps:
 
     # On the loop ----------------------------------------------------------------------------------------------
 
-    def end(self, which: Callable[[App], bool], why: str = "") -> None:
-        """Without a reason the app also leaves the page."""
+    def end(self, which: Callable[[App], bool]) -> None:
+        """At once. For apps whose frame is already gone."""
         for app in [app for app in self._open.values() if which(app)]:
-            app.end(why)
-            if not why:
-                del self._open[app.id]
+            app.end("")
+            del self._open[app.id]
         self.changed()
+
+    def leave(self, which: Callable[[App], bool], reason: str, keep: bool = False) -> None:
+        """The apps hear of it first. With `keep`, the page then says why the app has ended."""
+        for app in list(self._open.values()):
+            if which(app):
+                self._leave(app, reason, keep)
+
+    def _leave(self, app: App, reason: str, keep: bool = False) -> None:
+        async def work() -> None:
+            await app.say_goodbye(reason)
+            app.end(reason if keep else "")
+            if not keep:
+                self._open.pop(app.id, None)
+            self.changed()
+
+        self._space.keep_task(asyncio.create_task(work()))
 
     @property
     def asks(self) -> Asks:

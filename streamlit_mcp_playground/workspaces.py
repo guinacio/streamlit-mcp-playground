@@ -256,7 +256,7 @@ class Workspace:
     async def _end(self, name: str) -> None:
         connection = self._connections.pop(name, None)
         self.shelf.forget(name)  # a later server with this name is another server
-        self.apps.end(lambda app: app.call.server == name, f"{name} was disconnected.")
+        self.apps.leave(lambda app: app.call.server == name, f"{name} was disconnected.", keep=True)
         if connection:
             await connection.close()
             self._idle[name] = replace(connection.view, status="closed", error=None)
@@ -341,7 +341,14 @@ class Workspace:
         return None
 
     def keep(self, call: ToolCall) -> None:
-        self._save(self._calls, call)
+        """Calls of apps have their own limit, and those that the person was asked about stay for longest. So an app
+        cannot push what it did, or what others did, out of the list."""
+        self._calls[call.id] = call
+        same = [c for c in self._calls.values() if (c.caller == "app") == (call.caller == "app")]
+        if len(same) > KEPT:
+            old = (c for c in same if c.caller == "app" and not c.asked and c.status not in {"running", "waiting"})
+            self._calls.pop(next(old, same[0]).id)
+        self._changed()
 
     def _spawn(self, key: str, work: Any) -> None:
         async def start() -> None:
@@ -512,7 +519,7 @@ class Workspace:
             if self._turn and not self._turn.done():
                 self._turn.cancel()
                 await asyncio.wait({self._turn}, timeout=10)
-            self.apps.end(lambda app: app.call.caller != "person")
+            self.apps.leave(lambda app: app.call.caller != "person", "The chat was cleared.")
             self._runs.clear()
             self._history.clear()
             self.shelf.new_chat()  # the model no longer has the skills, so they are asked for again

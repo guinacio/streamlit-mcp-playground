@@ -389,6 +389,6 @@
 .mcp .app-steps .line span { color: var(--soft); }
 .mcp .app-steps .error span { color: var(--bad); }
 /* Questions of an app stay at the top of the window, away from the frames. The buttons are below all of the text. */
-.st-key-app-asks { position: sticky; top: 52px; z-index: 45; max-height: calc(100vh - 170px); overflow-y: auto; padding: 2px; }
-.mcp .late footer { animation: late 1s step-end; }
-@keyframes late { from { opacity: 0.4; } }
+[data-testid="stLayoutWrapper"]:has(> .st-key-app-asks) { position: sticky; top: 60px; z-index: 45; height: 0; margin-bottom: -1rem; overflow: visible; } /* over the page, so that a question moves nothing */
+.st-key-app-asks > * { flex: none; max-height: calc(100vh - 170px); overflow-y: auto; padding: 2px; border-radius: 16px; background: var(--card); box-shadow: var(--lift); }
+:root[data-wait] :is(.mcp .decide .btn.primary, .mcp .asks .btn, .mcp .told .btn, [class*="st-key-send-"] button) { opacity: 0.4; }

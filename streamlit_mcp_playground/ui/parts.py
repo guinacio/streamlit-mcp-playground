@@ -6,7 +6,7 @@ import streamlit as st
 
 from .. import forms, render, render_apps, render_skills
 from ..types import Answer, Ask
-from . import form
+from . import apps, form
 from .session import pressed, state, view, workspace
 from .view import button, h, icon
 
@@ -52,7 +52,7 @@ def question(ask: Ask) -> None:
 def loose_questions() -> None:
     """Questions that belong to a connection, not to one call. They appear on every page."""
     for ask in workspace().asks():
-        if ask.call_id is None:
+        if ask.call_id is None and not apps.of_app(ask):
             question(ask)
 
 

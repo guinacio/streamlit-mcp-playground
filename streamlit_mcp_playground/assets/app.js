@@ -4,6 +4,7 @@
 // them. A run of the page that is cut off, or that comes twice, then loses nothing and repeats nothing.
 const [LOW, HIGH] = [80, 720]; // pixels
 const PAUSE = 250; // ms between two reports to Python. Each one is a run of the page.
+const CLICK = 1000; // ms after a click in the page without a report. A run that starts during another one can undo it.
 const PER_SECOND = 200; // messages
 const WAITING = 100; // messages that Python does not have yet
 const SIZE = 1_000_000; // characters in them
@@ -13,10 +14,14 @@ const THEFTS = 3; // in five seconds. An app that takes the keyboard more often 
 
 // What the person used last in the page. For some seconds after a click in an app the browser lets that app take the
 // keyboard at any time, also in the middle of a password that is typed in the page.
-const page = { used: -TYPING, element: null };
+const page = { used: -TYPING, clicked: -CLICK, element: null };
+// A click in a frame, or the frame that got the keyboard, is no use of the page.
+const inFrame = (event) => event.composedPath()[0].tagName === "IFRAME";
 for (const name of ["pointerdown", "keydown"])
-  addEventListener(name, (event) => event.key !== "Tab" && (page.used = performance.now()), true);
-addEventListener("focusin", (event) => (page.element = event.composedPath()[0]), true);
+  addEventListener(name, (event) => event.key !== "Tab" && !inFrame(event) && (page.used = performance.now()), true);
+for (const name of ["pointerdown", "click"]) // the second one is also Enter on a button
+  addEventListener(name, (event) => !inFrame(event) && (page.clicked = performance.now()), true);
+addEventListener("focusin", (event) => !inFrame(event) && (page.element = event.composedPath()[0]), true);
 
 class App {
   constructor(parent, url) {
@@ -126,14 +131,15 @@ class App {
 
   report() {
     if (this.timer || !this.tell) return;
-    const wait = Math.max(0, (this.at ?? -PAUSE) + PAUSE - performance.now());
+    const pause = () => Math.max(0, (this.at ?? -PAUSE) + PAUSE - performance.now(), page.clicked + CLICK - performance.now());
     this.timer = setTimeout(() => {
       this.timer = 0;
+      if (pause() > 5) return this.report(); // there was a click in the meantime
       if (this.data.hold || this.told === this.state()) return; // a run of the page would disturb an open dialog
       this.at = performance.now();
       this.told = this.state();
       this.tell("box", JSON.parse(this.told));
-    }, wait);
+    }, pause());
   }
 }
 

@@ -47,7 +47,9 @@ _LOCAL = (".localhost", ".local", ".internal", ".lan", ".home.arpa")
 
 def domains(values: Any) -> tuple[str, ...]:
     """The usable entries of a list that a server sent. The rest is dropped, so a server cannot write CSP text."""
-    found = [v.lower().rstrip("/") for v in values if isinstance(v, str) and len(v) < 300] if _is_list(values) else []
+    found = (
+        [v.lower().rstrip("/") for v in values[:200] if isinstance(v, str) and len(v) < 300] if _is_list(values) else []
+    )
     return tuple(dict.fromkeys(v for v in found if _is_domain(v)))[:MAX_DOMAINS]
 
 

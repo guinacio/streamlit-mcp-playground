@@ -1,6 +1,6 @@
 # v3 plan: Skills, Tasks and MCP Apps
 
-Status: Section 5 (Skills) is built and merged. Section 6 (Tasks) is built on the branch `feature/mcp-tasks`. MCP Apps has no code yet.
+Status: Section 5 (Skills) and section 6 (Tasks) are built and merged. Section 7 (MCP Apps) is built on the branch `feature/mcp-apps`.
 Everything here was checked on 2026-12-25 unless a line says otherwise.
 v2 means `main` at commit `892d5c1`.
 
@@ -92,7 +92,7 @@ Versions in `uv.lock`: fastmcp 4.2.11, mcp 2.4.1, langchain 1.7.1, langgraph 1.3
 |---|---|
 | The library does | **Ran** by the helper: `Client(extensions=[advertise("io.modelcontextprotocol/ui", {...})])` declares the extension. `_meta.ui` arrives on tools and resources. A FastMCP server marks a tool with `app=AppConfig(resource_uri="ui://...")` and serves the HTML. |
 | The library does not | **Read**: there is no host side in Python. No frame, no CSP, no bridge. The client does not hide tools that are for apps only. The JavaScript bridge of the npm package is not one file. It needs a build step. |
-| We write | All of the host: the sandbox, the bridge, the checks. About 70 lines of JavaScript ran the handshake in the helper's test, without checks. |
+| We write | All of the host: the sandbox, the bridge, the checks. |
 | Experimental | Version `2026-01-26` is Stable. The draft changes the rules for the frame. |
 | Pins | None changes. |
 
@@ -283,7 +283,7 @@ A separate reviewer attacked commit `7152a4d` with its own hostile server, over 
 
 ## 7. MCP Apps: sandbox design and threat model
 
-Not built. No code before the owner agrees to this section.
+Built. The owner agreed to this section on 2026-12-27 ("Agree, start"), with three additions from a review of it. Section 7.6 says what the tests found wrong in the first text, which is corrected here.
 An MCP App is HTML and JavaScript from a server that runs in the browser of the person. v2 has one rule that made it safe: no HTML from a server reaches the page. An app breaks that rule on purpose. So it must run in a place that is not the page.
 
 ### 7.1 Is a safe host possible inside Streamlit?
@@ -300,7 +300,7 @@ Yes, with conditions. Not with what Streamlit offers. With a frame that our own 
 The conditions:
 
 1. **A second origin must exist.** The spec demands it. On a computer it is the other loopback name: the app on `localhost`, the sandbox on `127.0.0.1`, or the other way round. Behind one public host name there is none, unless the person who deploys the app sets one up. Without a second origin the app does not show MCP Apps. It shows the text result and says why.
-2. **Only Chromium was tested.** Firefox and Safari must be tested in CI before the feature is called supported there.
+2. **The browser must enforce the header `Connection-Allowlist`.** Without it an app can send data out, see 7.6. The proxy checks that before each start. In a browser that fails the check no app starts, and the page says why. Chromium 159 passes. CI runs the same test in Firefox and WebKit, where no app may start.
 3. **Streamlit Community Cloud and other hosts** where we do not control the server: no second origin, so no MCP Apps there.
 
 ### 7.2 The design
@@ -310,7 +310,7 @@ page of the app (origin A)                     CSP of A: frame-src <origin B> on
  └─ component mcp_app (our code, trusted)
      └─ frame 1: the proxy                     origin B, sandbox="allow-scripts allow-same-origin"
          │                                     served by our own second listener, one fixed page
-         │                                     CSP of B as HTTP header, built by the host
+         │                                     CSP and Connection-Allowlist as HTTP headers, built by the host
          └─ frame 2: the view (server HTML)    srcdoc, sandbox="allow-scripts" only, origin null
 ```
 
@@ -321,7 +321,14 @@ page of the app (origin A)                     CSP of A: frame-src <origin B> on
 - B uses the other loopback name than the page, not only another port. Cookies ignore the port. **Ran**: a proxy on `localhost:<other port>` saw the cookie of the app, one on `127.0.0.1` did not.
 - Frame 2 never gets `allow-same-origin`. Its origin is `null`. The stable spec gives no flags for the inner frame, so this conforms. The reference host gives the inner frame `allow-same-origin`. We do not. An app that needs its own storage or cookies will not work. This is a deliberate limit.
 - The frame gets no `allow-popups`, `allow-forms`, `allow-top-navigation`, `allow-downloads`, `allow-modals`, and no `allow` attribute. Camera, microphone, location and clipboard are never granted.
-- The page gets `frame-src <origin B>`. This also stops a frame from loading any other address. **Ran**: with a `frame-src`, a view that set `location.href` to another server reached nothing. Without it the request arrived, with data in the URL.
+- The page gets `frame-src <origin B>`. This also stops a frame from loading any other address. **Ran**: with a `frame-src`, a view that set `location.href` to another server sent no request. But the browser still opened an empty connection to that server. The header below stops that too.
+- The proxy page sends `frame-ancestors <origin A>`, and accepts host messages only from origin A. It forwards messages of the view only from its own inner frame, and drops every method with the prefix `ui/notifications/sandbox-` that the view sends.
+- The port of B on a computer of your own is a free one, new at each start, on both loopback addresses. So no other program can answer there.
+
+**Connection-Allowlist**
+
+- A CSP does not stop everything. The proxy page also sends `Connection-Allowlist: ();webrtc=block`, with the allowed domains in the brackets. It is a [draft of the WICG](https://wicg.github.io/connection-allowlists/) that Chromium enforces. The frame of the view inherits it. **Ran**.
+- The proxy tests it before it takes any HTML: it makes a WebRTC connection of its own. With the header that fails at once and has no address. Without it an address appears. Then no app starts.
 
 **CSP of the view**
 
@@ -330,11 +337,11 @@ page of the app (origin A)                     CSP of A: frame-src <origin B> on
 - Domains that the server declares in `_meta.ui.csp` are not allowed by themselves. The card of the app lists them. The person can allow them for this view. Until then the view runs with the default.
 - A domain must match a strict pattern (scheme, host, optional port, optional `*.` in front). Anything else is dropped, so a server cannot write CSP text.
 - `frameDomains` and `baseUriDomains` are never allowed.
-- The proxy URL carries the policy as a parameter that the listener checks with the same pattern. A wrong parameter gives the default. A view cannot change it: it cannot navigate the proxy.
+- The proxy URL carries origin A and the allowed domains, signed with a key of the process. Any other address gets a 404. A view cannot change it: it cannot navigate the proxy.
 
 **What the frame may ask the host to do**
 
-Every message goes from the view to the proxy, to our component, to Python. Python decides. The component and the proxy only pass messages on. The component accepts a message only when `event.source` is the frame it made and `event.origin` is origin B.
+Every message goes from the view to the proxy, to our component (`assets/app.js`), to Python (`bridge.py`). Python decides. The component and the proxy only pass messages on. The component accepts a message only when `event.source` is the frame it made and `event.origin` is origin B.
 
 | Message from the view | The host |
 |---|---|
@@ -344,7 +351,7 @@ Every message goes from the view to the proxy, to our component, to Python. Pyth
 | `tools/call` | Only a tool of the server that the view came from, and only one whose visibility has `app`. Then **the same rule as a call by the model**: `must_ask(tool, policy)`. The question card is drawn by the page, outside the frame. The call is a step in the trace with the caller `app`. |
 | `resources/read` | Only on the same server. Size limit. Recorded. |
 | `ui/open-link` | Always a question, with the whole address as text. Only `http` and `https`. Opened with `noopener`. |
-| `ui/message` | The text goes into the question field as a draft. The person sends it or not. |
+| `ui/message` | A question with the whole text. After a yes it goes into the message box as a draft. The person sends it or not. |
 | `ui/request-display-mode` | The answer is always `inline`. |
 | `ui/update-model-context`, and all of the draft (`sampling/createMessage`, `ui/download-file`, view state, tools of the app) | Not offered. The host does not declare them. The answer is an error. |
 | Anything else, a message that is not valid JSON-RPC, a message over the size limit | Refused. Counted. After too many the view is closed. |
@@ -356,7 +363,8 @@ What the view gets: the arguments and the result of the one tool call that made 
 - The owner's rule: a click in an app that calls a tool goes through the same approval as a call by the model. So the caller `app` is treated as `model` in `must_ask`. With "Ask unless read-only" a tool that changes something asks. With "Never ask" it does not, for the model and for an app alike.
 - A view is not started by itself. The call panel has a button "Show the app". This costs one click and stops a server from running script in the browser because a model called a tool.
 - A view cannot press a host button. It cannot reach the page. The question card has a fixed place away from the frame, and its buttons work only a moment after they appear, so a click that was meant for the app does not answer a question.
-- Limits for each view: calls in a minute, open questions (one), messages in a second, message size.
+- Limits for each view: 30 calls, 60 reads, 10 questions and 600 messages in a minute, one open question, 8 requests at the same time, 1,000,000 characters from the view at once, 4,000,000 in an answer, 4 MB of HTML. Three views at the same time.
+- While a question is open the frame gets no click and no key.
 
 **The view of the model**
 
@@ -369,8 +377,8 @@ What the view gets: the arguments and the result of the one tool call that made 
 |---|---|
 | Streamlit can | Run our component, which makes the frame with our flags. Accept our Starlette middleware, which sets the CSP of the page (`web.py` does this today). |
 | Streamlit cannot | Give a safe frame through its own functions. Change the sandbox of `st.iframe`. Serve a second origin by itself. |
-| Our component must work around | **Ran**: five quick `setTriggerValue` calls delivered only the last value. The bridge needs a queue with numbers, and Python must drop repeats. Each message costs a rerun, so an app is slower here than in a native host. |
-| Reruns | The frame must live in its own component with a fixed key, so a rerun does not make it again. Leaving the page ends the view. The view cannot be asked to tear down first. |
+| Our component must work around | **Ran**: five quick `setTriggerValue` calls delivered only the last value. So the bridge has a queue with numbers in each direction. Each side keeps a message until the other one has it, and drops repeats. Each message costs a rerun, so an app is slower here than in a native host. |
+| Reruns | The frame must live in its own component with a fixed key, so a rerun does not make it again. Each view has a fixed place on the page. A frame that Streamlit makes again all the same starts the view from the beginning. Leaving the page ends the view, and then it cannot be asked to tear down first. **Close** does ask, and waits up to 2 seconds. |
 | Not enforceable by anyone | What the HTML shows. A view can draw a fake login form inside its own box. The box has a border and a label of the host: "From the server X. Not part of this app." |
 
 ### 7.4 Threat model
@@ -381,30 +389,70 @@ The attacker is the MCP server, or whoever controls its answers. The person may 
 |---|---|---|
 | Read or change the page, steal the session, start a command through the app | Origin `null`, no `allow-same-origin`. The WebSocket of the app refuses the origin `null` (**Ran**: 403). | A browser bug in the sandbox. |
 | Become origin B and use it | B serves one static page. Nothing to use. | |
-| Send data away | CSP `connect-src 'none'`, no images, no forms, no navigation (`frame-src` of the page). | Not tested: WebRTC, DNS prefetch, `<meta refresh>`, link clicks. They are tests to write first. The view only knows what its own server sent it. |
+| Send data away | CSP `connect-src 'none'`, no images, no forms, no navigation (`frame-src` of the page). `Connection-Allowlist` for WebRTC, DNS, prerender and connections. A check of it before each start. | Domains that the person allowed. Calls of tools of the same server, which are visible. The view only knows what its own server sent it, and what is typed into it. |
 | Call tools the person did not want | Same server only, visibility, the approval rule, limits, every call in the trace. | With "Never ask" there is no question. That is the meaning of the setting. |
 | Reach another server's tools or data | The bridge knows one connection. | |
 | Phishing inside the frame | Border, label, no popups, no top navigation, fixed size, never full screen. Links always ask and show the address. | A person can still type a password into a fake form in the box. |
 | Trick the person into an approval | The card is outside the frame, away from it, with a short delay. | |
 | Use up the browser (CPU, memory) | One click to start, a button to close, one view at a time for each call. | A frame cannot be limited in CPU. Closing it is the remedy. |
+| Take the keyboard | The component gives it back to the page when the person used the page in the last second, or when a question is open. After three times the view is closed. | For about 5 seconds after a click in a view, the browser lets that view take the keyboard. It can then get up to one key each time. |
 | Flood the host with messages | Limits in the component (before a rerun) and in Python. | |
 | Write CSP or HTML through metadata | Strict pattern for domains. All metadata is shown as text. | |
 | A changed app after the person looked | The HTML is read when the person clicks. Its hash is in the trace. | No pinning between sessions. |
 
-Tests that must pass before any other code of the feature: a hostile view in a real browser tries each line of this table, and a logging server checks that nothing arrived.
+The tests were written first (`tests/test_sandbox.py`): a hostile view in a real browser tries each line of this table, and a logging server checks that nothing arrived. Each attack also runs in a page without the sandbox, so it is known that it works. Three do not work there either and prove nothing: a manifest, a CSP report, and a `data:` page.
 
 ### 7.5 Open choices
 
 - The stable text demands the two frames. The draft allows one frame on another origin. This design follows the stable text, and also meets the draft, except that the draft wants the header from "a server the Host controls": the header is on the proxy page, and the inner frame inherits it.
 - Docker: the compose file must publish the second port.
-- A shared deployment needs a second host name or port, set with an environment variable. Without it, no apps.
+- A shared deployment needs a second host name, not only another port. `MCP_PLAYGROUND_APPS_ORIGIN` sets it, and `MCP_PLAYGROUND_APPS_PORT` the port of the listener (8502). Without the first one, no apps.
+
+### 7.6 What the tests found
+
+All **Ran** on 2026-12-27 with Chromium 159, in a normal profile. A private window does fewer things ahead of time, so it hides some of this.
+
+| What the first text said | What happened | Now |
+|---|---|---|
+| With `frame-src`, a navigation "reached nothing" | True for the request. The browser still opened a TCP connection for an iframe, a download, `location`, `<meta refresh>` and a link. | Stopped by the header |
+| `default-src 'none'` stops loading | `<link rel=prerender>` sent a whole request with its query. `preconnect`, `dns-prefetch` and speculation rules got out as well. | Stopped by the header |
+| WebRTC: not tested | It sent UDP and TCP to a STUN and a TURN address. The CSP switch `webrtc 'block'` had no effect. | Stopped by the header |
+| Not in the text | A view can make a `srcdoc` frame of its own in spite of `frame-src 'none'`. So it does not help to remove functions such as `RTCPeerConnection` from the window of the view. | The header holds there too |
+| Not in the text | After a click in a view, the view can take the keyboard back while the person types in the page. | The component gives it back, and closes the view after three times |
+
+The isolation itself held: two origins, no way to the page, to cookies, to storage or to the WebSocket.
+So one header and one check were added, and nothing was made weaker. The price is that apps run only in browsers with that header.
+
+### 7.7 What the review found
+
+A separate reviewer attacked commit `3239b6d` with its own hostile server. It found no way out of the frame and no direct leak. I checked each finding against the code and corrected it. There are regression tests for all of them. For the reason to an app at **Clear**, there is none.
+
+| Finding | Correction |
+|---|---|
+| An app could withdraw its question, so that the question of another app moved under the pointer. The click then allowed a destructive tool. **Ran** | One question of an app at a time. While an app is open, a button that decides works only after all such buttons stayed in place for one second. It is grey until then. |
+| An app could move the button that allows its domains under the pointer. **Ran** | The same rule. A question of an app now lies over the page and moves nothing. |
+| **Open page** did not wait for that second. **Ran** | The same rule stops the link. |
+| A question of the server that an app caused looked like any other, and the app stayed active. **Ran** | It comes in the place for apps. On an old connection the cause is not known, so there each question of a server with an open app does. |
+| Half of a Unicode character in a message broke the Chat page until a reload. **Ran** | Such a message is refused. |
+| A request in the last report of an app still ran after the app had ended. **Ran** | It is dropped. |
+| Many calls of an app pushed older calls out of the list and the export. **Ran** | Calls of apps have their own limit. Those that you were asked about go last. |
+| An app lived on when you went to Resources, Prompts or Skills. **Ran** | It ends on every other page. |
+| `ui/resource-teardown` came only for **Close**. **Ran** | Also for a disconnect, **Clear** and **Allow**. Not when the frame is already gone, or when the app broke a limit. |
+| Tool names around an app were not cut, and could have hidden characters. **Ran** | They are cut, and hidden characters are visible. |
+| The first result had no limit of size. | The limit of an answer. |
+| A very long list of domains kept the shared loop busy. | Only the first 200 entries are read. |
+
+Two more came up in our own browser tests:
+
+- A report of an app right after a click in the page could undo the click, because Streamlit drops what a stopped run wrote. Reports now wait for one second after a click. Before: 1 of 246 clicks lost. After: 0 of 467.
+- On a page that was scrolled down, the question of an app was out of sight. It now stays at the top of the window.
 
 ## 8. Order of work
 
 1. This plan, on `feature/mcp-skills`. Committed first.
 2. Skills, on the same branch. One pull request.
 3. After the owner's review of Skills: Tasks, on `feature/mcp-tasks`. The refactor of section 6.2 comes first in that branch.
-4. After that: MCP Apps, on `feature/mcp-apps`. The hostile-view tests of section 7.4 come first.
+4. After that: MCP Apps, on `feature/mcp-apps`. The hostile-view tests of section 7.4 came first.
 5. A release after all three. Not before.
 
 Each pull request: ruff and all tests green, new tests for hostile input, a run in a real browser with screenshots, a review by a separate reviewer that attacks the change, and the README updated to what the code does.
@@ -418,8 +466,9 @@ Each pull request: ruff and all tests green, new tests for hostile input, a run 
 | 3 | Skills: support only `2026-07-28` connections? | Yes, as the normative text says. |
 | 4 | Tasks: add `fastmcp[tasks]` (11 packages) for the example server, or write a small task demo by hand? | Decided by the owner: the extra, because it is the real server side. |
 | 5 | Tasks: the upper time limit of a task. | Decided by the owner: 30 minutes, and the task's own `ttlMs` when it is shorter. |
-| 6 | MCP Apps: accept that there are no apps without a second origin, and none on a host where we cannot open one? | Yes. The other choice is not safe. |
-| 7 | MCP Apps: the inner frame has no `allow-same-origin`, so apps that need storage do not work. | Accept. |
-| 8 | MCP Apps: one click before a view starts. | Yes. |
+| 6 | MCP Apps: accept that there are no apps without a second origin, and none on a host where we cannot open one? | Agreed by the owner on 2026-12-27. |
+| 7 | MCP Apps: the inner frame has no `allow-same-origin`, so apps that need storage do not work. | Agreed by the owner on 2026-12-27. |
+| 8 | MCP Apps: one click before a view starts. | Agreed by the owner on 2026-12-27. |
 | 10 | Skills: with "Never ask", should the app ask again before each tool that is not read only, as soon as a skill is loaded in the chat? | Yes would be the strict reading of the spec. Today it does not. It is a small change. |
-| 9 | MCP Apps: with "Never ask", a view calls tools of its server without a question, like the model. | This is the rule as the owner gave it. A stricter rule for apps is possible. |
+| 9 | MCP Apps: with "Never ask", a view calls tools of its server without a question, like the model. | This is the rule as the owner gave it, and it is built like that. A stricter rule for apps is possible. |
+| 11 | MCP Apps: accept that no app starts in a browser without `Connection-Allowlist`? The other choice is to start it there after a warning that it can send data out. | Accept. It is built like that. |
