@@ -84,7 +84,7 @@ A server can run a slow tool as a task ([MCP Tasks](https://modelcontextprotocol
 - The app keeps no tasks. You cannot come back to a task after a reload.
 - A question before a tool runs comes before the task starts, as for every tool.
 
-Tasks work only on a connection with protocol version `2026-07-28`. The extension is in beta, so this part can change. Tasks were tried with the example server and the scripted model only.
+Tasks work only on a connection with protocol version `2026-07-28`. The extension is in beta, so this part can change. Tasks were tried with the example server, with the scripted model and with `claude-haiku-5-5` and `gpt-5.4-mini`.
 
 ## Skills
 
@@ -106,7 +106,7 @@ A server can offer skills ([SEP-2640](https://modelcontextprotocol.io/seps/2640-
 
 Skills work only on a connection with protocol version `2026-07-28`. A skill whose files the server makes on demand is listed but cannot be loaded. The extension is in beta, so this part can change.
 
-Skills were tried with the example server and the scripted model only, not with a model of a provider.
+Skills were tried with the example server, with the scripted model and with `claude-haiku-5-5` and `gpt-5.4-mini`.
 
 ## Apps
 
@@ -122,7 +122,7 @@ A tool can bring its own small page, an [MCP App](https://modelcontextprotocol.i
 - Below the app you see what it asked for. The **App** tab in the details of the call has the address, the size and the SHA-256 of its page.
 - The app ends when you close it, go to another page, choose **Clear** (for apps in the chat), reload or disconnect the server. Three can be open at the same time.
 
-**Which browsers.** Apps start only in a browser that enforces the header `Connection-Allowlist`. Without it an app could send data out over WebRTC and in other ways. The app checks this before each start and says so when the check fails. The tests with hostile apps pass in Chromium 159 on Linux. In Firefox 162 and WebKit 27.2, the engine of Safari, the tests pass too: there no app starts. Other browsers, and Chrome and Edge themselves, were not tested.
+**Which browsers.** Apps start only in a browser that enforces the header `Connection-Allowlist`. Without it an app could send data out over WebRTC and in other ways. The app checks this before each start and says so when the check fails. The tests with hostile apps pass in Chromium 159 on Linux. They also pass in Edge 159 on Windows. In Firefox 162 and WebKit 27.2, the engine of Safari, the tests pass too: there no app starts. Other browsers, and Chrome itself, were not tested.
 
 **The second address.** On your own computer it needs no setup: open the app at `http://localhost` or `http://127.0.0.1`. With Docker, open it at `http://localhost:8501`. A copy for other people needs a second host name that leads to port 8502 of the same process:
 
