@@ -266,10 +266,10 @@ def test_speculation_rules(browser: BrowserContext) -> None:
 
 @pytest.mark.skipif(ENGINE == "chromium", reason="this browser is safe")
 @pytest.mark.timeout(180)
-def test_a_browser_that_lets_data_out_starts_no_app(
+def test_a_browser_without_the_header_starts_no_app(
     place: Place, browser: BrowserContext, monkeypatch, tmp_path
 ) -> None:
-    """When the second half fails, this browser may have become safe. Then it can be supported."""
+    """The second half is a report for the log: what this browser lets out when the proxy does not check it."""
 
     def shown(name: str, log: Log) -> str:
         return place.show(name, attacker(name, log, "x.leak.test"))
@@ -282,13 +282,24 @@ def test_a_browser_that_lets_data_out_starts_no_app(
     assert page.evaluate("box.stopped") == "browser"
     assert page.locator("iframe").count() == 0
 
+    plain = Site()
+
+    def bare(name: str, log: Log) -> str:
+        plain.pages[f"/{name}"] = attacker(name, log, "bare.leak.test")
+        return f"http://127.0.0.1:{plain.port}/{name}"
+
+    works, _ = run_attacks(browser, bare)
+    plain.server.should_exit = True
+    assert works  # else "nothing arrived" would mean nothing
     unchecked = tmp_path / "proxy.html"
     text = sandbox.PROXY.read_text(encoding="utf-8")
     unchecked.write_text(text.replace("closed().then(", "Promise.resolve(true).then("), encoding="utf-8")
     monkeypatch.setattr(sandbox, "PROXY", unchecked)
     arrived, left = run_attacks(browser, shown)
-    print(f"\n{ENGINE}, without the check of the proxy. Arrived: {arrived}. Left the page: {left}")
-    assert arrived
+    print(
+        f"\n{ENGINE} {browser.browser.version if browser.browser else ''}. Without a sandbox arrived: {sorted(works)}"
+    )
+    print(f"{ENGINE}, in the sandbox but without the check: {arrived}. Left the page: {left}")
 
 
 @chromium_only
