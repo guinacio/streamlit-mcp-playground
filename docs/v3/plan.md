@@ -423,6 +423,13 @@ All **Ran** on 2026-12-27 with Chromium 159, in a normal profile. A private wind
 The isolation itself held: two origins, no way to the page, to cookies, to storage or to the WebSocket.
 So one header and one check were added, and nothing was made weaker. The price is that apps run only in browsers with that header.
 
+CI showed what the other two browsers do without the check of the proxy, with the planned CSP only:
+
+| Browser | What got out | What it means |
+|---|---|---|
+| WebKit 27.2 | WebRTC, `preconnect` and a link to a new tab | The check is needed. |
+| Firefox 162 | Nothing. 43 of the attacks work there in a page without the sandbox. | WebRTC is not one of the 43, so for WebRTC this proves nothing. Firefox stays without apps until a test shows that it is safe. |
+
 ### 7.7 What the review found
 
 A separate reviewer attacked commit `3239b6d` with its own hostile server. It found no way out of the frame and no direct leak. I checked each finding against the code and corrected it. There are regression tests for all of them. For the reason to an app at **Clear**, there is none.
