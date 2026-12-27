@@ -205,7 +205,7 @@ A separate reviewer attacked commit `a4a4a73` with its own hostile server. It re
 | 12 | A look-up of a listed skill marked it "found by its address". | Fixed. Test. |
 | 13 | The Skills page kept showing an old read after the skill changed. | Fixed. Test. |
 
-One point of the spec is open. It asks a host to keep an approval before "code-execution" tool calls while a skill is in use. This app has no tool of its own that runs code. A tool of a connected server follows the setting "Before a tool runs". With "Never ask" it runs without a question, also after a skill was loaded. See decision 10.
+One point of the spec is open. It asks a host to keep an approval before "code-execution" tool calls while a skill is in use. This app has no tool of its own that runs code. A tool of a connected server follows the setting "Before a tool runs". With "Never ask" it runs without a question, also after a skill was loaded. The owner decided to keep it that way, see decision 10.
 
 ## 6. Tasks
 
@@ -476,6 +476,6 @@ Each pull request: ruff and all tests green, new tests for hostile input, a run 
 | 6 | MCP Apps: accept that there are no apps without a second origin, and none on a host where we cannot open one? | Agreed by the owner on 2026-12-27. |
 | 7 | MCP Apps: the inner frame has no `allow-same-origin`, so apps that need storage do not work. | Agreed by the owner on 2026-12-27. |
 | 8 | MCP Apps: one click before a view starts. | Agreed by the owner on 2026-12-27. |
-| 10 | Skills: with "Never ask", should the app ask again before each tool that is not read only, as soon as a skill is loaded in the chat? | Yes would be the strict reading of the spec. Today it does not. It is a small change. |
+| 10 | Skills: with "Never ask", should the app ask again before each tool that is not read only, as soon as a skill is loaded in the chat? | Decided by the owner: no. "Never ask" means never, also after a skill was loaded. |
 | 9 | MCP Apps: with "Never ask", a view calls tools of its server without a question, like the model. | This is the rule as the owner gave it, and it is built like that. A stricter rule for apps is possible. |
 | 11 | MCP Apps: accept that no app starts in a browser without `Connection-Allowlist`? The other choice is to start it there after a warning that it can send data out. | Accept. It is built like that. |
