@@ -188,6 +188,20 @@ class ModelStep:
     duration_ms: int | None
 
 
+# MCP Apps -----------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Domains:
+    """Addresses on the internet that an app asks for, or that a person allowed for it."""
+
+    connect: tuple[str, ...] = ()
+    resource: tuple[str, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.connect or self.resource)
+
+
 # Questions for the person -------------------------------------------------------------------------------------
 
 

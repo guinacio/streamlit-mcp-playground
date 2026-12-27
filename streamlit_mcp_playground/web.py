@@ -6,14 +6,17 @@ development server, could control the app. This checks the port too.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
 PORTS = {"http": ":80", "https": ":443", "ws": ":80", "wss": ":443"}
+CSP = b"content-security-policy"
 HEADERS = {
     # The first two rules: no other site may show this app in a frame, and no image loads from another computer.
-    b"content-security-policy": b"frame-ancestors 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
-    b"object-src 'none'; base-uri 'self'; form-action 'self'",
+    # The last one gets the second origin, where MCP Apps run (`sandbox.py`). No frame may go anywhere else.
+    CSP: b"frame-ancestors 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
+    b"object-src 'none'; base-uri 'self'; form-action 'self'; frame-src ",
     b"x-frame-options": b"DENY",
     b"referrer-policy": b"no-referrer",
 }
@@ -22,8 +25,8 @@ HEADERS = {
 class SameOrigin:
     """Refuses a WebSocket, or a request that changes something, from a page that is not this app."""
 
-    def __init__(self, app: Any) -> None:
-        self.app = app
+    def __init__(self, app: Any, frames: Callable[[str], str | None] = lambda _: None) -> None:
+        self.app, self._frames = app, frames
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] not in {"http", "websocket"}:
@@ -41,7 +44,8 @@ class SameOrigin:
         async def with_headers(message: dict[str, Any]) -> None:
             if message["type"] == "http.response.start":
                 kept = [(k, v) for k, v in message.get("headers", []) if k.lower() not in HEADERS]
-                message = {**message, "headers": [*kept, *HEADERS.items()]}
+                rules = HEADERS | {CSP: HEADERS[CSP] + (self._frames(host) or "'none'").encode()}
+                message = {**message, "headers": [*kept, *rules.items()]}
             await send(message)
 
         return await self.app(scope, receive, with_headers)
