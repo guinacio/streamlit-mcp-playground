@@ -9,6 +9,7 @@ import streamlit as st
 from .. import models, server_list
 from ..render import server_row
 from ..workspaces import Workspace
+from . import apps
 from .session import POLICIES, open_setup, state, view, workspace
 from .view import button, h, icon
 
@@ -95,7 +96,7 @@ def nav(here: str) -> None:
         "prompts": sum(len(v.prompts) for v in ready),
         "skills": sum(len(v.skills) for v in ready),
     }
-    waits = {_page_of(a.call_id) for a in space.asks() if a.call_id}
+    waits = {_page_of(a.call_id) for a in space.asks() if a.call_id and not apps.of_app(a)}
     tabs = tuple(
         button(
             "",

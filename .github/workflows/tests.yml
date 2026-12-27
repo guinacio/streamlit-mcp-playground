@@ -53,6 +53,23 @@ jobs:
       - run: uv run playwright install --with-deps chromium
       - run: uv run pytest -n 2 -m browser
 
+  # Which browsers are safe for MCP Apps. In these two no app may start, and the log says what would get out.
+  apps-in-other-browsers:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MCP_TEST_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install uv
+      - run: uv sync --locked
+      - run: uv run playwright install --with-deps ${{ matrix.browser }}
+      - run: uv run pytest -s -m browser tests/test_sandbox.py
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -60,5 +77,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker compose up --build --detach --wait
       - run: curl --fail --silent --show-error http://localhost:8501/_stcore/health
+      - name: The second address answers, with nothing on it, and the page allows frames from there only
+        run: |
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8502/)" = 404
+          curl --silent --head http://localhost:8501/ | grep --fixed-strings 'frame-src http://127.0.0.1:8502'
       - if: always()
         run: docker compose logs

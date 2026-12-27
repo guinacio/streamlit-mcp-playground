@@ -24,6 +24,47 @@ window._mcpWatch = setInterval(() => {
   life.look();
 }, 1000);
 
+// An MCP App can move what is around it, and can make a question come and go. So a click that was meant for something
+// else could land on a button that decides. While an app is open, such a button works only after all of them stayed in
+// their places for a moment. It looks grey until then, see style.css.
+const STILL = 1000; // ms
+const DECIDES =
+  ".decide :is(button, a), .asks button, .told button, .out .btn, .app-head button, [class*='st-key-asked-'] button";
+const HARMLESS = "[class*='st-key-decline-'], [class*='st-key-cancel-']";
+const guard = (window._mcpGuard ||= { at: -STILL, seen: -STILL, places: [] });
+function checkPlaces() {
+  const now = performance.now();
+  if (document.querySelector("iframe.mcp-app, .st-key-app-asks :is(.decide, .head)")) guard.seen = now;
+  else if (now - guard.seen > STILL) {
+    guard.places = [];
+    return false;
+  }
+  const places = [...document.querySelectorAll(DECIDES)].map((el) => {
+    const { left, top } = el.getBoundingClientRect();
+    return [JSON.stringify(el._act) ?? el.textContent, left, top]; // in the window, so scrolling counts too
+  });
+  const same = ([name, left, top], [other, x, y]) => name === other && Math.abs(left - x) < 4 && Math.abs(top - y) < 4;
+  if (places.length !== guard.places.length || !places.every((one, n) => same(one, guard.places[n]))) {
+    Object.assign(guard, { at: now, places });
+  }
+  return now - guard.at < STILL;
+}
+clearInterval(window._mcpPlaces);
+window._mcpPlaces = setInterval(() => document.documentElement.toggleAttribute("data-wait", checkPlaces()), 100);
+function tooEarly(event) {
+  const el = event.target.closest?.(DECIDES);
+  if (!el || el.closest(HARMLESS)) return;
+  const [verb, , answer] = el._act ?? ["answer", "", "accept"]; // without one it is a button of Streamlit, or a link
+  if (!["app", "app_allow"].includes(verb) && !(verb === "answer" && answer === "accept")) return;
+  if (!checkPlaces()) return;
+  event.preventDefault(); // also for a link
+  event.stopImmediatePropagation();
+}
+const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick"];
+if (window._mcpEarly) for (const type of PRESSES) window.removeEventListener(type, window._mcpEarly, true);
+window._mcpEarly = tooEarly;
+for (const type of PRESSES) window.addEventListener(type, tooEarly, true);
+
 function setAttributes(el, tag, attributes) {
   const old = el._attributes || {};
   for (const name of Object.keys(old)) if (!(name in attributes)) clear(el, name);
@@ -102,6 +143,7 @@ function look(root) {
       if (seen.has(value)) return;
       seen.add(value);
     } else if (!first && el.getBoundingClientRect().top > innerHeight + 160) return;
+    if (el.closest(".st-key-app-asks")) return; // is on screen anyway, and nothing may move because of it
     document.fonts.ready.then(() => setTimeout(() => el.scrollIntoView({ block: "nearest" }), 120));
   });
 }

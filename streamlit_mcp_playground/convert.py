@@ -16,9 +16,9 @@ from referencing.exceptions import Unresolvable
 
 from .types import ContentBlock, PromptArgument, PromptInfo, ResourceInfo, ToolInfo
 
+MAX_URI = 2000
 CHECK_LIMIT = 1.0  # seconds for one schema check
 UNSURE = {"anyOf", "oneOf", "not", "if", "then", "else", "additionalProperties", "unevaluatedProperties", "contains"}
-UI_KEYS = {"ui", "ui/resourceUri"}
 
 
 def tool(raw: mcp.Tool) -> ToolInfo:
@@ -31,12 +31,27 @@ def tool(raw: mcp.Tool) -> ToolInfo:
         output_schema=raw.output_schema,
         read_only=notes.read_only_hint if notes else None,
         destructive=notes.destructive_hint if notes else None,
-        has_ui=bool(UI_KEYS & set(raw.meta or {})),
+        **_app(raw.meta or {}),
     )
 
 
+def _app(meta: dict[str, Any]) -> dict[str, Any]:
+    """What a tool says about its MCP App. A server can send anything here."""
+    ui = meta.get("ui") if isinstance(meta.get("ui"), dict) else {}
+    uri, seen_by = (
+        ui.get("resourceUri") or meta.get("ui/resourceUri"),
+        ui.get("visibility"),
+    )  # the second is the old form
+    known = isinstance(uri, str) and uri.startswith("ui://") and len(uri) <= MAX_URI
+    found: dict[str, Any] = {"app": uri if known else None}
+    if isinstance(seen_by, list):
+        found |= {"for_model": "model" in seen_by, "for_app": "app" in seen_by}
+    return found
+
+
 def resource(raw: mcp.Resource) -> ResourceInfo:
-    return ResourceInfo(str(raw.uri), raw.title or raw.name, raw.description or "", raw.mime_type)
+    ui = (raw.meta or {}).get("ui")
+    return ResourceInfo(str(raw.uri), raw.title or raw.name, raw.description or "", raw.mime_type, ui=ui)
 
 
 def template(raw: mcp.ResourceTemplate) -> ResourceInfo:

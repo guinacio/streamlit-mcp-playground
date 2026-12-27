@@ -66,7 +66,7 @@ class Offered:
 
 def offer(connections: list[Connection], taken: frozenset[str] = frozenset()) -> list[Offered]:
     """Give each tool a name that is unique and that every provider accepts. `taken` are names of this app."""
-    pairs = [(c, t) for c in connections if c.view.status == "ready" for t in c.view.tools]
+    pairs = [(c, t) for c in connections if c.view.status == "ready" for t in c.view.tools if t.for_model]
     names = [t.name for _, t in pairs]
     taken = set(taken)
     offered = []

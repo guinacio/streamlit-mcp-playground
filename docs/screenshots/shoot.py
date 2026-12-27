@@ -10,7 +10,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from playwright.sync_api import Browser, Page, sync_playwright
+from playwright.sync_api import Browser, Page, Playwright, sync_playwright
 
 HERE = Path(__file__).parent
 ROOT = HERE.parent.parent
@@ -19,9 +19,10 @@ LATE = "What does it cost to bring Invisible Cities back 4 days late? I am membe
 LOANS = "Which of my loans are due this week? Renew the ones nobody is waiting for. I am member 1042."
 
 
-def open_app(browser: Browser, **options) -> Page:
+def open_app(browser: Browser, real: bool = False, **options) -> Page:
     size = {"width": 1440, "height": 900} | options.pop("size", {})
-    page = browser.new_page(viewport=size, device_scale_factor=2, **options)
+    options |= {"no_viewport": True} if real else {"viewport": size, "device_scale_factor": 2}
+    page = browser.new_page(**options)
     page.goto(f"http://localhost:{APP}")
     page.wait_for_selector(".first")
     return page
@@ -54,6 +55,39 @@ def chat(page: Page) -> None:
     page.fill("[data-testid=stChatInputTextArea]", LOANS)
     page.keyboard.press("Enter")
     page.wait_for_selector(".decide")
+
+
+def apps(play: Playwright, path: str | None) -> None:
+    """With the real scale of the browser. With the one that Playwright emulates, clicks do not reach an app."""
+    browser = play.chromium.launch(executable_path=path, args=["--force-device-scale-factor=2", "--window-size=1440,900"])
+    page = open_app(browser, real=True)
+    page.click("text=Start example")
+    page.click(".try >> text=Show my loans in the app")
+    page.click("text=Show the app")
+    page.wait_for_timeout(2000)
+    loans = page.frame_locator("iframe.mcp-app").frame_locator("iframe")
+    loans.get_by_role("button", name="Renew").first.click()
+    page.wait_for_selector(".st-key-app-asks .decide")
+    page.wait_for_timeout(1500)
+    save(page, "app-ask")
+    page.click(".st-key-app-asks >> text=Allow once")
+    loans.locator("text=Renewed").wait_for()
+    save(page, "app-done")
+    page.click(".step.call >> nth=0")
+    page.click("aside >> role=tab[name=App]")
+    save(page, "app-panel")
+    page = open_app(browser, real=True, color_scheme="dark")
+    page.click("text=Start example")
+    page.wait_for_selector("text=library connected")
+    page.click(".top >> text=Tools")
+    page.click(".list >> text=list_loans")
+    page.fill("input[aria-label=member_id]", "1042")
+    page.keyboard.press("Tab")
+    page.click(".st-key-run-tool button")
+    page.click("text=Show the app")
+    page.frame_locator("iframe.mcp-app").frame_locator("iframe").locator("li").first.wait_for()
+    save(page, "app-tools-dark")
+    browser.close()
 
 
 def main() -> None:
@@ -140,6 +174,7 @@ def main() -> None:
             chat(page)
             save(page, "chat-small")
             browser.close()
+            apps(play, path)
     finally:
         for process in running:
             process.terminate()

@@ -13,7 +13,7 @@ from mcp import types as mcp
 
 from . import convert
 from .clock import Clock
-from .types import ToolCall, ToolInfo
+from .types import AppSource, ToolCall, ToolInfo
 
 PROGRESS_PAUSE = 0.2  # seconds between two reports that the page shows
 # A check can take up to its limit. Here it does not stop the loop that all sessions share.
@@ -66,10 +66,14 @@ class Progress:
 async def outcome(result: mcp.CallToolResult, tool: ToolInfo | None) -> dict[str, Any]:
     """What the answer changes in the `ToolCall`. The result is checked against the output schema of the tool."""
     content = convert.blocks(result.content)
+    shown: dict[str, Any] = {}
+    if tool and tool.app:
+        raw = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+        shown = {"app": AppSource(tool.app, tool, raw)}
     if result.is_error:
         text = "\n".join(b.text for b in content if b.kind == "text") or "The tool reported an error without text."
-        return {"status": "error", "error": text, "content": content, "structured": result.structured_content}
-    found: dict[str, Any] = {"status": "done", "content": content, "structured": result.structured_content}
+        return {"status": "error", "error": text, "content": content, "structured": result.structured_content} | shown
+    found = {"status": "done", "content": content, "structured": result.structured_content} | shown
     if tool and tool.output_schema:
         work = _checks.submit(convert.schema_errors, result.structured_content, tool.output_schema)
         errors = await asyncio.wrap_future(work)

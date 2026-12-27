@@ -311,6 +311,15 @@ def about_task(task: TaskInfo) -> dict[str, Any]:
     return {k: v for k, v in shown.items() if v} | {"messages": said}
 
 
+def about_app(call: ToolCall) -> dict[str, Any]:
+    """For the panel of a call: the app of its tool, and what was in it when the person started it."""
+    source = call.app
+    if source is None:
+        return {}
+    note = {} if source.facts else {"note": "The app was not started, so its page was not read."}
+    return {"resourceUri": visible(source.uri, lines=False)} | source.facts | note
+
+
 def response(call: ToolCall, full: bool = False) -> dict[str, Any]:
     """The result as the protocol has it. Bytes are only counted, except in the download."""
 
@@ -403,6 +412,7 @@ def trace(
 def approval(ask: Ask, view: ServerView | None) -> Node:
     tool = ask.tool or ToolInfo("", "", "", {})
     kind = kind_of(tool)
+    by = "An app of this server asks for it. " if ask.app else ""
     return h(
         "section",
         {"class": "decide", "focus": ask.id},
@@ -414,7 +424,7 @@ def approval(ask: Ask, view: ServerView | None) -> Node:
                 "div",
                 {},
                 h("h3", {}, f"{clip(tool.title, 80)}?"),
-                h("p", {}, h("code", {}, visible(tool.name)), f" on {ask.server}. {clip(tool.description, 300)}"),
+                h("p", {}, h("code", {}, visible(tool.name)), f" on {ask.server}. {by}{clip(tool.description, 300)}"),
             ),
             h("span", {"class": f"chip {'bad' if kind == 'destroy' else ''}"}, icon(KIND[kind][1]), KIND[kind][0]),
         ),
@@ -534,6 +544,8 @@ def why(call: ToolCall, kind_label: str) -> str:
 def _why(call: ToolCall, kind_label: str) -> str:
     if call.caller == "person":
         return "You ran it from Tools"
+    if call.caller == "app":
+        return _why_app(call, kind_label)
     if call.host:
         about = "A tool of this app. It reads a skill from the server"
         if call.status == "waiting":
@@ -550,11 +562,26 @@ def _why(call: ToolCall, kind_label: str) -> str:
     return "Read only, so it ran without asking" if call.kind == "read" else "It ran without asking"
 
 
+def _why_app(call: ToolCall, kind_label: str) -> str:
+    """Why a call by an app ran."""
+    if call.status == "waiting":
+        return f"An app asks for it. {kind_label}, so it needs your answer"
+    if call.asked:
+        return f"An app asked for it, and you {'declined' if call.status == 'declined' else 'allowed'} it"
+    return (
+        "An app asked for it. Read only, so it ran without asking"
+        if call.kind == "read"
+        else ("An app asked for it, and it ran without asking")
+    )
+
+
 def call_panel(call: ToolCall, view: ServerView | None, tab: str, asking: bool = False) -> Node:
     status = "waiting" if asking else call.status
     label = KIND[call.kind][0]
-    if tab == "task" and call.task is None:
-        tab = "request"
+    shown = {"request": request, "response": response}
+    shown |= {"task": lambda c: about_task(c.task)} if call.task else {}
+    shown |= {"app": about_app} if call.app else {}
+    tab = tab if tab in shown else "request"
 
     def tab_button(name: str, title: str) -> Node:
         return button("", ["tab", name], title, role="tab", **{"aria-selected": str(tab == name).lower()})
@@ -594,13 +621,9 @@ def call_panel(call: ToolCall, view: ServerView | None, tab: str, asking: bool =
         h(
             "div",
             {"class": "seg", "role": "tablist"},
-            tab_button("request", "Request"),
-            tab_button("response", "Response"),
-            tab_button("task", "Task") if call.task else None,
+            tuple(tab_button(name, name.capitalize()) for name in shown),
         ),
-        code(
-            about_task(call.task) if tab == "task" and call.task else (request if tab == "request" else response)(call)
-        ),
+        code(shown[tab](call)),
         button("btn primary", ["use", call.id], icon("use"), "Use in chat")
         if call.caller == "person" and call.status == "done"
         else None,
@@ -715,11 +738,9 @@ def tool_list(servers: list[ServerView], needle: str, selected: tuple[str, str] 
 
 
 def tool_head(tool: ToolInfo, view: ServerView) -> Node:
-    ui = (
-        h("p", {"class": "quiet"}, "This tool also has its own page (MCP Apps). This app does not show it.")
-        if tool.has_ui
-        else None
-    )
+    about = "It has an app (MCP Apps). You can start it from the result. " if tool.app else ""
+    about += "" if tool.for_model else "The server offers it only to its apps, so the model does not get it."
+    ui = h("p", {"class": "quiet"}, about) if about else None
     return h(
         "div",
         {"class": "head"},
@@ -729,8 +750,8 @@ def tool_head(tool: ToolInfo, view: ServerView) -> Node:
     )
 
 
-def outcome(call: ToolCall, asking: bool = False) -> Node:
-    """The result card on the Tools page."""
+def outcome(call: ToolCall, asking: bool = False, app: Node | None = None) -> Node:
+    """The result card on the Tools page. `app` is the button that shows the MCP App of the tool."""
     time = seconds(call.duration_ms) if call.status != "declined" else ""
     if call.status == "done":
         if call.schema_ok:
@@ -749,7 +770,10 @@ def outcome(call: ToolCall, asking: bool = False) -> Node:
     details = button("btn", ["call", call.id], icon("panel"), "Details")
     body = result(call) if call.status not in {"waiting", "running"} else None
     return h(
-        "section", {"class": f"out {call.status}"}, h("header", {}, h("h2", {}, title), note, stop, details, use), body
+        "section",
+        {"class": f"out {call.status}"},
+        h("header", {}, h("h2", {}, title), note, stop, details, use, app),
+        body,
     )
 
 

@@ -23,6 +23,7 @@ QUESTIONS = (
     "Renew loan 902.",
     "Build the report for 2025.",
     "Check the shelves.",
+    "Show my loans in the app. I am member 1042.",
     "What does it cost to bring Invisible Cities back 4 days late? I am member 1042.",
 )
 

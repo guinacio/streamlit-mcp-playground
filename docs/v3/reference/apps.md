@@ -6,6 +6,7 @@ Everything was fetched and read on 2026-12-25. Nothing here is from memory.
 How to read it:
 
 - **MUST**, **SHOULD**, **MAY** are used as the spec uses them. A sentence without one of these words is a plain statement of the spec, not a requirement level that I added.
+- Checked again on 2026-12-27: `2026-01-26` was still the newest dated version, and nothing in these notes had to change except what section 9 says.
 - "Stable" means the spec version `2026-01-26`. "Draft" means `specification/draft/apps.mdx` as it was on the fetch date. Names in `code` are exact.
 
 ## 1. Sources
@@ -349,3 +350,16 @@ The spec's threat list: harmful HTML from a malicious server, sandbox escape, un
 10. **Old protocol versions**: `capabilities.extensions` is not in the schema for `2025-11-25` and earlier. Servers on those versions may never see the capability.
 11. **Not fetched**: SEP-1724; the listing of the `specification/` folder (the GitHub API refused); the API docs at apps.extensions.modelcontextprotocol.io.
 12. **Client matrix**: in the Markdown copy, the MCP Apps cell is empty for most hosts and for the MCP Python SDK. The TypeScript SDK row says "Via ext-apps" (`src/app-bridge.ts`, v2.2.0). Marks may have been lost in the Markdown copy, so do not read the empty cells as "no support".
+
+## 9. What this app does with the open points
+
+| Point | Choice |
+|---|---|
+| 1, 2, 3 | The two frames of the stable text. The inner one has `allow-scripts` only, so its origin is `null`. |
+| 4 | `connect-src 'none'` until the person allows the domains. No `'self'` anywhere, because the view has no origin. |
+| 5 | A header on the proxy page, which the inner frame inherits, and the same policy in a `<meta>` tag. |
+| 6, 7 | Only `ui/initialize`. The parameters are not checked. The answer always has the version `2026-01-26`. |
+| 8 | A strict pattern: `https` or `wss`, a name with a dot, no address in numbers, no local name. The rest is dropped. |
+| 9 | `domain` is ignored. |
+| `ui/message` | The stable text gives `content` as one object, the package schema as a list. Both are accepted, with text only. |
+| CSP | The spec takes it for granted that a CSP blocks connections to undeclared domains. In Chromium 159 it does not block all of them. See section 7.6 of the [plan](../plan.md). |

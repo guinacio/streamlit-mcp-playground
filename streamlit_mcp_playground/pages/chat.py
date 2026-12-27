@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import streamlit as st
 
-from .. import render, render_skills
+from .. import render, render_apps, render_skills
 from ..scripted import QUESTIONS
-from ..types import ServerView, TurnView
-from ..ui import parts
+from ..types import ServerView, ToolCall, TurnView
+from ..ui import apps, parts
 from ..ui.session import ask, state, view, workspace
 from ..ui.view import Node, button, h, icon
 
@@ -37,6 +37,7 @@ def page() -> None:
             _turn(number, turn, {v.server.name: v for v in servers}, last=number == len(turns) - 1)
         if not space.answering:
             view(render_skills.offered(len(space.offered_skills())), "skills-told")
+    apps.frames()
     if turns:
         _actions()
     # A key that changes with the panel would make a new, empty message box. The style looks for the panel instead.
@@ -47,17 +48,20 @@ def page() -> None:
 
 def _turn(number: int, turn: TurnView, servers: dict[str, ServerView], last: bool) -> None:
     space = workspace()
-    asking = frozenset(a.call_id for a in space.asks() if a.call_id)
+    asking = frozenset(a.call_id for a in space.asks() if a.call_id and not a.app)
     selected = state.open[1] if state.open and state.open[0] == "call" else None
     steps = render.trace(turn, servers, selected, asking)
     view(h("div", {"class": "turn"}, render.question(turn), steps), f"turn-{number}")
+    calls = [step for step in turn.steps if isinstance(step, ToolCall) and step.app]
+    started = {app.call.id for app in space.apps.views()}
+    view(render_apps.offers([c for c in calls if c.id not in started], apps.why_not()), f"apps-{number}")
     if turn.texts:
         with st.container(key=f"say-{number}"):
             st.markdown(render.answer("\n\n".join(turn.texts)))
     if last and turn.status == "running":
         mine = {step.id for step in turn.steps}
         for item in space.asks():
-            if item.call_id in mine:
+            if item.call_id in mine and not item.app:
                 parts.question(item)
     view(_ending(turn, last), f"end-{number}")
 
@@ -104,7 +108,7 @@ def _composer(connected: bool, started: bool) -> None:
         view(render.attached(state.attached, space.server(state.attached.server)), "attached")
     off = not connected and not started
     if state.refused:
-        state.message, state.refused = state.refused, None
+        state.message = state.refused
     st.chat_input(
         "Connect a server first" if off else "Ask something that needs a tool",
         key="message",

@@ -15,9 +15,10 @@ RUN uv sync --locked
 RUN useradd --create-home app
 USER app
 
-EXPOSE 8501
+EXPOSE 8501 8502
 HEALTHCHECK --start-period=30s CMD ["/app/.venv/bin/python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
 
 # 0.0.0.0 is needed inside a container. The app then turns off commands, keys from the environment, private addresses
-# and OAuth. docker-compose.yml publishes the port on this computer only.
+# and OAuth. docker-compose.yml publishes the port on this computer only. 8502 is the second address, for MCP Apps. It opens
+# only when MCP_PLAYGROUND_APPS_ORIGIN says how a browser reaches it.
 CMD ["/app/.venv/bin/streamlit", "run", "app.py", "--server.address", "0.0.0.0", "--browser.serverAddress", "localhost", "--server.headless", "true"]

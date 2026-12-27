@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MCP App</title>
+<style>
+  html, body, iframe { display: block; width: 100%; height: 100%; margin: 0; border: 0; }
+  body { overflow: hidden; }
+</style>
+<script>
+  // The only page of the second origin. It holds the frame of one MCP App and passes messages on. It decides nothing.
+  // The address of this page was made and signed by the app, so `app` is the origin of the page that may use it.
+  const app = new URLSearchParams(location.search).get("app");
+  const RESERVED = "ui/notifications/sandbox-"; // between the page and this proxy. The view never sends or gets these.
+  const reserved = (message) => String(message?.method).startsWith(RESERVED);
+  const view = document.createElement("iframe");
+  view.setAttribute("sandbox", "allow-scripts"); // no origin: no cookies, no storage, no way to the page
+  addEventListener("message", (event) => {
+    if (event.source === parent && event.origin === app) {
+      if (!reserved(event.data)) view.contentWindow?.postMessage(event.data, "*"); // its origin is "null"
+      else if (event.data.method === `${RESERVED}resource-ready` && !view.isConnected) {
+        view.srcdoc = event.data.params.html;
+        document.body.append(view);
+      }
+    } else if (view.isConnected && event.source === view.contentWindow && !reserved(event.data)) {
+      parent.postMessage(event.data, app);
+    }
+  });
+
+  // Whether this browser enforces the header Connection-Allowlist of this page. Without it an app can send data out
+  // over WebRTC and in other ways that no CSP stops. With it, a WebRTC connection fails before it has an address.
+  async function closed() {
+    let peer;
+    try {
+      peer = new RTCPeerConnection();
+      const answer = new Promise((done) => {
+        peer.onicecandidate = (event) => event.candidate && done(false);
+        peer.oniceconnectionstatechange = () => peer.iceConnectionState === "failed" && done(true);
+        setTimeout(done, 3000, false);
+      });
+      peer.createDataChannel("");
+      await peer.setLocalDescription(await peer.createOffer());
+      return await answer;
+    } catch {
+      return false;
+    } finally {
+      peer?.close();
+    }
+  }
+  if (parent !== window) closed().then((good) => {
+    parent.postMessage({ jsonrpc: "2.0", method: RESERVED + (good ? "proxy-ready" : "unsafe"), params: {} }, app);
+  });
+</script>

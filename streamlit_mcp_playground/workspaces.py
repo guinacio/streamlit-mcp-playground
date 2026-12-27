@@ -13,15 +13,18 @@ import secrets
 import sys
 import tempfile
 import time
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from mcp.types import CallToolResult
 
 from . import agent, models, skills
 from .asks import Asks
+from .bridge import Apps
 from .calls import Running
 from .connections import Connection, explain
 from .loop import Loop
@@ -31,6 +34,7 @@ from .skill_tools import NAMES as SKILL_TOOLS
 from .skill_tools import Shelf, SkillTools
 from .types import (
     Answer,
+    AppSource,
     Ask,
     Attachment,
     ContentBlock,
@@ -46,6 +50,7 @@ from .types import (
     TaskInfo,
     ToolCall,
     ToolCallChanged,
+    ToolInfo,
     TurnView,
 )
 
@@ -90,9 +95,35 @@ class Workspace:
         self._fetches: dict[str, Fetch] = {}
         self._hidden: set[str] = set()  # every key and token of this session, also of removed servers
         self.shelf = Shelf()  # what the person decided about skills
+        self.apps = Apps(self)
+        self._jobs: set[asyncio.Task[Any]] = set()
 
     def _changed(self, *_: object) -> None:
         self.version += 1
+
+    # For the open MCP Apps (`bridge.py`)
+    changed = _changed
+
+    def new_id(self, prefix: str) -> str:
+        return self._id(prefix)
+
+    @property
+    def questions(self) -> Asks:
+        return self._asks
+
+    def connection(self, name: str) -> Connection | None:
+        return self._connections.get(name)
+
+    def do(self, work: Coroutine[Any, Any, Any]) -> None:
+        self._loop.call(work)
+
+    def keep_task(self, task: asyncio.Task[Any]) -> None:
+        """Python forgets a task that nobody holds."""
+        self._jobs.add(task)
+        task.add_done_callback(self._jobs.discard)
+
+    def clean(self, text: str) -> str:
+        return redact(text, [*self._hidden, *_env_keys()])
 
     def _id(self, prefix: str) -> str:
         """Unique also between sessions, because a page can still hold an ID of a session that ended."""
@@ -138,6 +169,7 @@ class Workspace:
             or any(f.status == "running" for f in list(self._fetches.values()))
             or any(c.leaving for c in list(self._connections.values()))
             or bool(self.asks())
+            or self.apps.busy
         )
 
     # Servers --------------------------------------------------------------------------------------------------
@@ -224,6 +256,7 @@ class Workspace:
     async def _end(self, name: str) -> None:
         connection = self._connections.pop(name, None)
         self.shelf.forget(name)  # a later server with this name is another server
+        self.apps.leave(lambda app: app.call.server == name, f"{name} was disconnected.", keep=True)
         if connection:
             await connection.close()
             self._idle[name] = replace(connection.view, status="closed", error=None)
@@ -267,34 +300,55 @@ class Workspace:
             raise Refused(f"{server} is not connected.")
         connection = self._connections.get(server)
         call = ToolCall(self._id("m"), server, tool, arguments, "person", "running", datetime.now(UTC), kind_of(info))
-        self._save(self._calls, call)
+        self.keep(call)
 
-        async def work() -> None:
-            try:
-                now = call
-                if must_ask(info, self.policy, "person"):
-                    self._save(self._calls, replace(call, status="waiting"))
-                    ask = Ask(self._asks.new_id(), "approval", server, call.id, "", arguments=arguments, tool=info)
-                    if (await self._asks.ask(ask)).action != "accept":
-                        self._save(self._calls, replace(call, status="declined", asked=True, duration_ms=0))
-                        return
-                    now = replace(call, asked=True)
-                # The answer was for this tool on this connection, not for another one with the same name.
-                if connection is None or self._connections.get(server) is not connection:
-                    raise Refused(f"{server} was disconnected or changed. Run the tool again.")
-                if info not in connection.view.tools:
-                    raise Refused(f"{server} changed this tool. Look at it and run it again.")
-                await connection.call(Running(now), lambda c: self._save(self._calls, c))
-            except asyncio.CancelledError:
-                last = self._calls[call.id]
-                if last.status in {"running", "waiting"}:
-                    self._save(self._calls, replace(last, status="cancelled", duration_ms=0))
-                raise
-            except Refused as error:
-                self._save(self._calls, replace(call, status="error", error=str(error), duration_ms=0))
+        async def ask(question: Ask) -> bool:
+            return (await self._asks.ask(question)).action == "accept"
 
-        self._spawn(call.id, work())
+        self._spawn(call.id, self.carry_out(call, info, connection, ask))
         return call.id
+
+    async def carry_out(
+        self, call: ToolCall, info: ToolInfo, connection: Connection | None, ask: Callable[[Ask], Awaitable[bool]]
+    ) -> CallToolResult | None:
+        """One call by the person or by an MCP App, with the question before it. None when it did not work out."""
+        self.keep(call)
+        if (task := asyncio.current_task()) and call.id not in self._call_tasks:  # so that Stop finds it
+            self._call_tasks[call.id] = task
+            task.add_done_callback(lambda _: self._call_tasks.pop(call.id, None))
+        try:
+            now = call
+            if must_ask(info, self.policy, call.caller):
+                self.keep(replace(call, status="waiting"))
+                question = Ask(self._asks.new_id(), "approval", call.server, call.id, "", arguments=call.arguments)
+                if not await ask(replace(question, tool=info)):
+                    self.keep(replace(call, status="declined", asked=True, duration_ms=0))
+                    return None
+                now = replace(call, asked=True)
+            # The answer was for this tool on this connection, not for another one with the same name.
+            if connection is None or self._connections.get(call.server) is not connection:
+                raise Refused(f"{call.server} was disconnected or changed. Run the tool again.")
+            if info not in connection.view.tools:
+                raise Refused(f"{call.server} changed this tool. Look at it and run it again.")
+            return await connection.call(Running(now), self.keep)
+        except asyncio.CancelledError:
+            last = self._calls.get(call.id, call)
+            if last.status in {"running", "waiting"}:
+                self.keep(replace(last, status="cancelled", duration_ms=0))
+            raise
+        except Refused as error:
+            self.keep(replace(call, status="error", error=str(error), duration_ms=0))
+        return None
+
+    def keep(self, call: ToolCall) -> None:
+        """Calls of apps have their own limit, and those that the person was asked about stay for longest. So an app
+        cannot push what it did, or what others did, out of the list."""
+        self._calls[call.id] = call
+        same = [c for c in self._calls.values() if (c.caller == "app") == (call.caller == "app")]
+        if len(same) > KEPT:
+            old = (c for c in same if c.caller == "app" and not c.asked and c.status not in {"running", "waiting"})
+            self._calls.pop(next(old, same[0]).id)
+        self._changed()
 
     def _spawn(self, key: str, work: Any) -> None:
         async def start() -> None:
@@ -450,7 +504,7 @@ class Workspace:
         name = type(error).__name__
         if name == "GraphRecursionError":
             return f"Stopped after {agent.MAX_STEPS} steps without a final answer."
-        text = redact(str(error) or explain(error)[1], [*self._hidden, *_env_keys()])
+        text = self.clean(str(error) or explain(error)[1])
         return f"{name}: {text[:600]}"
 
     def stop(self) -> None:
@@ -465,6 +519,7 @@ class Workspace:
             if self._turn and not self._turn.done():
                 self._turn.cancel()
                 await asyncio.wait({self._turn}, timeout=10)
+            self.apps.leave(lambda app: app.call.caller != "person", "The chat was cleared.")
             self._runs.clear()
             self._history.clear()
             self.shelf.new_chat()  # the model no longer has the skills, so they are asked for again
@@ -489,6 +544,7 @@ class Workspace:
             # What came of a Stop arrives after the end of the turn. Only the table of calls has it.
             "chat": [replace(t, steps=tuple(self._calls.get(s.id, s) for s in t.steps)) for t in self.turns()],
             "manual_calls": [c for c in list(self._calls.values()) if c.caller == "person"],
+            "app_calls": [c for c in list(self._calls.values()) if c.caller == "app"],
         }
         text = json.dumps(data, indent=2, ensure_ascii=False, default=_plain)
         # In JSON some characters are written in another way, so look for that form too.
@@ -505,7 +561,8 @@ class Workspace:
 
     async def close(self) -> None:
         self.closed = True
-        tasks = [t for t in [self._turn, *self._call_tasks.values()] if t and not t.done()]
+        self.apps.end(lambda _: True)
+        tasks = [t for t in [self._turn, *self._call_tasks.values(), *self._jobs] if t and not t.done()]
         for task in tasks:
             task.cancel()
         if tasks:
@@ -536,6 +593,8 @@ def _plain(value: Any) -> Any:
         return value.isoformat()
     if isinstance(value, TaskInfo):
         value = replace(value, id="(hidden)")  # who knows the ID of a task can ask some servers for its result
+    if isinstance(value, AppSource):
+        return {"resourceUri": value.uri} | value.facts  # the rest of it is in the call already
     if hasattr(value, "__dataclass_fields__"):
         return {name: getattr(value, name) for name in value.__dataclass_fields__}
     return str(value)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from .pages import chat, prompts, resources, skills, tools
-from .ui import dialogs, frame
+from .ui import apps, dialogs, frame
 from .ui.session import start, state
 from .ui.view import ASSETS, style
 
@@ -42,9 +42,13 @@ def main() -> None:
     state.page = page.title.lower()
     frame.sidebar()
     frame.nav(state.page)
+    space.apps.draw(state.page, st.context.theme.type or "light")
+    apps.questions()
     page.run()
     if state.adding:
         dialogs.server_dialog()
     elif state.setup:
         dialogs.model_dialog()
     frame.heart(space, drawn)
+    if state.page == "chat":
+        state.refused = None  # only now. A run that stops before this did not bring the text to the message box.

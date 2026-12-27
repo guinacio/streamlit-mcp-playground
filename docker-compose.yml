@@ -4,9 +4,12 @@ services:
     init: true
     ports:
       - "127.0.0.1:8501:8501" # this computer only
+      - "127.0.0.1:8502:8502" # the second address, where MCP Apps run
     environment:
       # Only you can reach the app, so it may use your keys. Remove this line before you let others in.
       MCP_PLAYGROUND_ALLOW_ENV_KEYS: "1"
+      # Another host name than the one of the page. So open the app at http://localhost:8501, not at 127.0.0.1.
+      MCP_PLAYGROUND_APPS_ORIGIN: "http://127.0.0.1:8502"
       # Remove the # to connect to servers on this computer, at http://host.docker.internal:<port>/mcp
       # MCP_PLAYGROUND_ALLOW_PRIVATE_URLS: "1"
       ANTHROPIC_API_KEY:
