@@ -225,6 +225,14 @@ def test_the_list_for_the_model_is_one_line_for_each_skill():
     assert skills.catalogue([]) == ""
 
 
+def test_the_model_is_told_that_a_tool_needs_no_skill() -> None:
+    """A small model loaded a skill first, or asked to, before it used a tool that has nothing to do with it."""
+    info = SkillInfo("skill://a/SKILL.md", "a", "Work out a fee", {})
+    text = skills.catalogue([("library", info)])
+    assert "You do not need a skill to use a tool. Call every tool directly" in text
+    assert "only when its description fits the request" in text
+
+
 def test_a_loaded_text_says_where_it_is_from():
     info = skills.entry(raw(files={"notes/a.md": "x"}))
     text = skills.loaded_text("desk\u202e", info, "BODY")
