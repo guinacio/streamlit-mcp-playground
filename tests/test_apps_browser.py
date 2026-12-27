@@ -126,6 +126,23 @@ def test_the_example_by_hand_and_a_no(page: Page) -> None:
     expect(loans.get_by_text("The person declined this call, so it did not run.")).to_be_visible()
 
 
+def test_an_app_gets_the_height_that_it_asks_for(page: Page) -> None:
+    """The border of the frame is not part of it. Else an app always has a scrollbar."""
+    start_example(page)
+    ask(page, LOANS)
+    page.get_by_role("button", name="Show the app").click()
+    loans = page.frame_locator("iframe.mcp-app").frame_locator("iframe")
+    expect(loans.locator("li")).to_have_count(2)
+    view = page.locator("iframe.mcp-app").element_handle().content_frame().child_frames[0]
+    sizes = "[Math.ceil(document.documentElement.getBoundingClientRect().height), innerHeight]"
+    until(lambda: len(set(view.evaluate(sizes))) == 1, 5)
+    assert view.evaluate("document.documentElement.scrollHeight <= innerHeight")
+    for wanted, given in ((300, 300), (5000, 720)):
+        params = f"{{ method: 'ui/notifications/size-changed', params: {{ height: {wanted} }} }}"
+        view.evaluate(f"parent.postMessage({{ jsonrpc: '2.0', ...{params} }}, '*')")
+        until(lambda given=given: view.evaluate("innerHeight") == given, 5)
+
+
 # Streamlit ----------------------------------------------------------------------------------------------------
 
 
