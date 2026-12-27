@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from .. import forms, render, render_skills
+from .. import forms, render, render_apps, render_skills
 from ..types import Answer, Ask
 from . import form
 from .session import pressed, state, view, workspace
@@ -24,7 +24,9 @@ def question(ask: Ask) -> None:
         return view(render.approval(ask, server), f"ask-{ask.id}")
     if ask.kind == "skill":
         return view(render_skills.approval(ask, server), f"ask-{ask.id}")
-    if ask.kind in {"url", "sign_in"}:
+    if ask.kind == "message":
+        return view(render_apps.message(ask, server), f"ask-{ask.id}")
+    if ask.kind in {"url", "sign_in", "link"}:
         return view(render.visit(ask, server), f"ask-{ask.id}")
     with st.container(key=f"asked-{ask.id}"):
         view(render.asks_form(ask, server), f"ask-{ask.id}")
@@ -62,7 +64,7 @@ def panel() -> None:
     space = workspace()
     if kind == "call":
         call = space.call(key)
-        asking = any(a.call_id == key for a in space.asks())
+        asking = any(a.call_id == key and a.kind not in {"link", "message"} for a in space.asks())
         node = render.call_panel(call, space.server(call.server), state.tab, asking) if call else None
     else:
         server = space.server(key)

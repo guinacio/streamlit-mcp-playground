@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context, FastMCP
+from fastmcp.apps import AppConfig
 from fastmcp.exceptions import ToolError
 from fastmcp.skills.provider import SkillsDirectoryProvider
 from fastmcp.utilities.tasks import TaskConfig
@@ -28,6 +29,7 @@ server.add_provider(SkillsDirectoryProvider(Path(__file__).parent / "example_ski
 # Tasks for the tool check_shelves. They live in the memory of this process, for at most 15 minutes.
 server.add_extension(TasksExtension())
 MODERN = "2026-07-28"
+LOANS_APP = "ui://library/loans"
 READ = ToolAnnotations(read_only_hint=True)
 Subject = Literal["fiction", "science", "history", "travel"]
 
@@ -115,7 +117,7 @@ def _stem(word: str) -> str:
     return word[:-3] if word.endswith("ies") else word
 
 
-@server.tool(title="List loans", annotations=READ)
+@server.tool(title="List loans", annotations=READ, app=AppConfig(resource_uri=LOANS_APP))
 def list_loans(
     member_id: Annotated[int, Field(description="The number on the library card. 1042 has loans.")],
     due_within_days: Annotated[int | None, Field(ge=0, description="Leave empty for all loans")] = None,
@@ -263,6 +265,12 @@ async def check_shelves(
             answer = asked
     moved = ["In Patagonia"] if answer and answer.get("move") else []
     return ShelfCheck(shelves=len(shelves), books=sum(book[4] for book in CATALOGUE), moved=moved)
+
+
+@server.resource(LOANS_APP, title="Loans, as an app", mime_type="text/html;profile=mcp-app")
+def loans_app() -> str:
+    """The MCP App of list_loans. It shows the loans, and can renew one."""
+    return (Path(__file__).parent / "example_app.html").read_text(encoding="utf-8")
 
 
 @server.resource("library://rules", title="Loan rules", mime_type="text/plain")

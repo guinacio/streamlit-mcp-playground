@@ -24,9 +24,10 @@ from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
 from fastmcp.skills import SkillsClientExtension
 from mcp import MCPError
 from mcp import types as mcp
+from mcp.client.extension import advertise
 from pydantic import ValidationError
 
-from . import convert, skills, tasks
+from . import apps, convert, skills, tasks
 from .asks import Asks
 from .calls import Progress, Running, Update, outcome
 from .clock import Clock
@@ -102,8 +103,8 @@ class Connection:
                 message_handler=self._on_message,
                 log_handler=_no_log,
                 client_info=mcp.Implementation(name="mcp-playground", version="2"),
-                # The first one only says that this app knows skills (SEP-2640).
-                extensions=[SkillsClientExtension(), tasks.TasksClientExtension()],
+                # The first one only says that this app knows skills (SEP-2640), the last one that it shows MCP Apps.
+                extensions=[SkillsClientExtension(), tasks.TasksClientExtension(), advertise(apps.NAME, apps.SETTINGS)],
             )
             async with client:
                 # The library drops a result that does not match the output schema. This app shows it, and says so.
@@ -472,6 +473,10 @@ class Connection:
 
         await self._fetch(fetch, work, update)
 
+    async def read_raw(self, uri: str, limit: float) -> mcp.ReadResourceResult:
+        """The whole answer, for an MCP App. Raises what went wrong."""
+        return await self._clock_for_fetch(lambda: self.client.read_resource_mcp(uri), limit)
+
     async def prompt(self, fetch: Fetch, name: str, arguments: dict[str, str], update: Callable[[Fetch], None]) -> None:
         async def work() -> dict[str, Any]:
             result = await self.client.get_prompt(name, arguments)
@@ -515,11 +520,11 @@ class Connection:
             fetch = replace(fetch, status="error", error=redact(explain(error, self._http_status)[1], [self._secret]))
         update(replace(fetch, duration_ms=round((time.monotonic() - started) * 1000)))
 
-    async def _clock_for_fetch(self, work: Callable[[], Any]) -> dict[str, Any]:
+    async def _clock_for_fetch(self, work: Callable[[], Any], limit: float = CALL_LIMIT) -> Any:
         clock = Clock()
         self._fetching.add(clock)
         try:
-            return await clock.run(work(), CALL_LIMIT)
+            return await clock.run(work(), limit)
         finally:
             self._fetching.discard(clock)
             self._close_loose_asks()

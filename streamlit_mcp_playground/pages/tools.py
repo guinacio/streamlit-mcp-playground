@@ -6,9 +6,9 @@ import json
 
 import streamlit as st
 
-from .. import forms, render
+from .. import forms, render, render_apps
 from ..types import ServerView, ToolInfo
-from ..ui import form, parts
+from ..ui import apps, form, parts
 from ..ui.session import pressed, run_tool, state, view, workspace
 from ..ui.view import h, icon
 
@@ -26,11 +26,13 @@ def page() -> None:
     with left, st.container(key="list"):
         needle = st.text_input("Filter tools", placeholder="Filter tools", label_visibility="collapsed", key="filter")
         view(render.tool_list(servers, needle.strip().lower(), (server.server.name, tool.name)), "tool-list")
-    with right, st.container(key="work"):
-        parts.notice()
-        parts.loose_questions()
-        _form(server, tool)
-        _outcome(server, tool)
+    with right:
+        with st.container(key="work"):
+            parts.notice()
+            parts.loose_questions()
+            _form(server, tool)
+            _outcome(server, tool)
+        apps.frames("tools")
     return parts.panel()
 
 
@@ -103,8 +105,9 @@ def _outcome(server: ServerView, tool: ToolInfo) -> None:
     call = _last(server, tool)
     if call is None:
         return
-    asks = [ask for ask in workspace().asks() if ask.call_id == call.id]
+    asks = [ask for ask in workspace().asks() if ask.call_id == call.id and not ask.app]
     for ask in asks:
         parts.question(ask)
     if call.status != "waiting":
-        view(render.outcome(call, asking=bool(asks)), "out")
+        opened = any(app.call.id == call.id for app in workspace().apps.views())
+        view(render.outcome(call, bool(asks), render_apps.offer(call, apps.why_not(), opened)), "out")

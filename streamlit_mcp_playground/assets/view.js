@@ -8,6 +8,7 @@ const PLAIN = new Set(["class", "title", "role", "alt", "colspan"]);
 const FLAGS = new Set(["hidden", "disabled"]);
 const SIZES = new Set(["left", "width", "second"]);
 const IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
+const LATE = 1000; // ms, as in style.css
 const seen = new Set(); // questions that were scrolled into view
 
 // The page draws itself again with a timer of Streamlit. When a click arrives at a bad moment, that timer can get lost.
@@ -68,6 +69,7 @@ function build(node) {
   }
   const el = document.createElement(TAGS.has(tag) ? tag : "span");
   el._tag = tag;
+  el._born = performance.now();
   setAttributes(el, tag, attributes);
   for (const child of children) el.appendChild(build(child));
   return el;
@@ -147,6 +149,8 @@ export default function ({ data, parentElement, setTriggerValue }) {
     let el = event.target;
     while (el && el !== root && !el._act) el = el.parentNode;
     if (!el || el === root || el.disabled) return;
+    // A question of an MCP App. Its buttons work after a moment, so a click for something else does not answer it.
+    if (performance.now() - (el.closest(".late")?._born ?? -LATE) < LATE) return;
     if (["call", "server"].includes(el._act[0])) opener = el;
     if (el._act[0] === "close" && opener) setTimeout(() => opener?.isConnected && opener.focus(), 50);
     setTriggerValue("act", el._act);

@@ -44,7 +44,7 @@ DEFAULTS: dict[str, Any] = {
     "notice": None,
     "saved": {},  # values of form fields, so they survive a change of page
     "json": False,
-    "refused": None,  # a question that was not sent. It goes back into the message box.
+    "refused": None,  # a text for the message box: a question that was not sent, or one of an MCP App
 }
 
 
@@ -113,7 +113,7 @@ def _go(page: str) -> None:
 
 def _is_model_call(call_id: str) -> bool:
     call = workspace().call(call_id)
-    return call is not None and call.caller == "model"
+    return call is not None and call.caller != "person"
 
 
 def _toggle(kind: str, key: str) -> None:
@@ -125,7 +125,7 @@ def _close() -> None:
 
 
 def _tab(name: str) -> None:
-    state.tab = name if name in {"request", "response", "task"} else "request"
+    state.tab = name if name in {"request", "response", "task", "app"} else "request"
 
 
 def _tool(server: str, name: str) -> None:
@@ -184,8 +184,20 @@ def _detach() -> None:
 
 
 def _answer(ask_id: str, action: str) -> None:
-    if action in {"accept", "decline", "cancel"}:
-        workspace().answer(Answer(ask_id, action))  # type: ignore[arg-type]
+    ask = next((a for a in workspace().asks() if a.id == ask_id), None)
+    if action not in {"accept", "decline", "cancel"} or ask is None:
+        return
+    if workspace().answer(Answer(ask_id, action)) and ask.kind == "message" and action == "accept":  # type: ignore[arg-type]
+        state.refused = ask.message  # the text of an MCP App goes into the message box. Only the person sends it.
+
+
+def _app(call_id: str) -> None:
+    from . import apps
+
+    if why := apps.why_not():
+        state.notice = why
+    else:
+        refused(lambda: workspace().apps.show(call_id))
 
 
 def _question(text: str) -> None:
@@ -255,6 +267,9 @@ ACTIONS: dict[str, Callable[..., None]] = {
     "send": _send,
     "detach": _detach,
     "answer": _answer,
+    "app": _app,
+    "app_close": lambda app_id: workspace().apps.close(app_id),
+    "app_allow": lambda app_id: workspace().apps.allow(app_id),
     "question": _question,
     "add": _add,
     "browser": _browser,
@@ -301,7 +316,7 @@ def ask(question: str) -> None:
     question = question.strip()
     if not question:
         return
-    state.notice = None
+    state.notice = state.refused = None
     refused(lambda: workspace().ask(question, state.choice, state.attached))
     if state.notice:
         state.refused = question

@@ -6,7 +6,7 @@ const [LOW, HIGH] = [80, 720]; // pixels
 const PAUSE = 250; // ms between two reports to Python. Each one is a run of the page.
 const PER_SECOND = 200; // messages
 const WAITING = 100; // messages that Python does not have yet
-const SIZE = 1_000_000; // characters of one message
+const SIZE = 1_000_000; // characters in them
 const RESERVED = "ui/notifications/sandbox-";
 const TYPING = 1000; // ms after a key or a click in the page in which no app gets the keyboard
 const THEFTS = 3; // in five seconds. An app that takes the keyboard more often than that is closed.
@@ -86,7 +86,8 @@ class App {
     } catch {
       text = "null"; // not JSON. Python counts it as a bad message.
     }
-    if (text.length > SIZE || this.out.length >= WAITING) return this.stop("flood");
+    const waiting = this.out.reduce((sum, [, one]) => sum + one.length, text.length);
+    if (waiting > SIZE || this.out.length >= WAITING) return this.stop("flood");
     this.out.push([++this.number, text]);
     this.report();
   }

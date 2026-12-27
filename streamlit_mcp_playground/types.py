@@ -41,7 +41,9 @@ class ToolInfo:
     output_schema: dict[str, Any] | None = None
     read_only: bool | None = None  # what the server says. None when it says nothing.
     destructive: bool | None = None
-    has_ui: bool = False
+    app: str | None = None  # the address (ui://) of its MCP App
+    for_model: bool = True  # the server can say that a tool is only for its app, or only for the model
+    for_app: bool = True
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,7 @@ class ResourceInfo:
     description: str
     mime: str | None = None
     template: bool = False
+    ui: Any = None  # what the list says about it, when it is the page of an MCP App. Not checked yet.
 
 
 @dataclass(frozen=True)
@@ -141,6 +144,16 @@ class TaskInfo:
     note: str = ""  # what came of asking the server to stop it. This app wrote it.
 
 
+@dataclass(frozen=True)
+class AppSource:
+    """What a call has for the MCP App of its tool."""
+
+    uri: str
+    tool: ToolInfo
+    result: dict[str, Any] = field(repr=False)  # the answer as the server sent it
+    facts: dict[str, Any] = field(default_factory=dict)  # about the page, after the person started it
+
+
 CallStatus = Literal["waiting", "running", "done", "error", "declined", "cancelled"]
 
 
@@ -150,7 +163,7 @@ class ToolCall:
     server: str
     tool: str
     arguments: dict[str, Any]
-    caller: Literal["model", "person"]
+    caller: Literal["model", "person", "app"]
     status: CallStatus
     started_at: datetime
     kind: ToolKind = "unmarked"
@@ -165,6 +178,7 @@ class ToolCall:
     asked: bool = False  # a person allowed or declined it
     host: bool = False  # a tool of this app, not of the server. It reads a skill from the server.
     task: TaskInfo | None = None  # None when the server answered with the result itself
+    app: AppSource | None = None
 
 
 @dataclass(frozen=True)
@@ -202,14 +216,41 @@ class Domains:
         return bool(self.connect or self.resource)
 
 
+@dataclass(frozen=True)
+class AppStep:
+    """One thing that an app did or asked for."""
+
+    text: str
+    call: ToolCall | None = None
+
+
+@dataclass(frozen=True)
+class AppView:
+    """A copy of one open app that pages may read."""
+
+    id: str
+    call: ToolCall  # the one that it belongs to
+    slot: int  # its place on the page. A frame that moves starts again.
+    status: Literal["loading", "open", "closing", "ended"]
+    why: str = ""  # why it ended
+    wants: Domains = Domains()
+    allowed: Domains = Domains()
+    steps: tuple[AppStep, ...] = ()
+    more: int = 0  # older steps that are not kept
+    mount: str | None = None  # the frame that the messages are for
+    seen: int = 0  # the last message of the app that arrived
+    messages: tuple[tuple[int, dict[str, Any]], ...] = ()  # for the app, until its frame has them
+
+
 # Questions for the person -------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Ask:
     id: str
-    # A server can cause "form" and "url". Only the app makes "sign_in" and "skill".
-    kind: Literal["approval", "form", "url", "sign_in", "skill"]
+    # A server can cause "form" and "url". Only this app makes "sign_in" and "skill". An MCP App can cause "link",
+    # "message" and "approval".
+    kind: Literal["approval", "form", "url", "sign_in", "skill", "link", "message"]
     server: str
     call_id: str | None
     message: str
@@ -218,6 +259,7 @@ class Ask:
     arguments: dict[str, Any] | None = None  # for an approval
     tool: ToolInfo | None = None  # for an approval
     skill: SkillInfo | None = None  # for "skill": the model wants to load it
+    app: bool = False  # an MCP App asks
 
 
 @dataclass(frozen=True)

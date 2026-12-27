@@ -371,3 +371,24 @@
 .mcp .out.skill .fields > div { display: grid; grid-template-columns: 132px 1fr; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
 .mcp .out.skill .fields > div:first-child { border: 0; }
 .mcp .out.skill .fields dd { white-space: pre-line; }
+
+/* MCP Apps. The border says where the app ends, and the line above it who wrote what is inside. */
+[class*="st-key-app-"]:not(.st-key-app-asks):has(.app-head) { padding: 12px 16px 14px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
+@media (min-width: 1201px) { :root:has(.st-key-panel):not(:has(.st-key-list)) [class*="st-key-app-"] { margin-right: calc(var(--panel) + 2 * var(--gap) - var(--side-pad)); width: auto; } }
+.mcp .app-head { scroll-margin-bottom: 420px; display: flex; align-items: center; gap: 12px; }
+.mcp .app-head div { flex: 1; min-width: 0; }
+.mcp .app-head p { font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }
+.mcp-app { display: block; width: 100%; height: 200px; border: 2px dashed var(--edge); border-radius: var(--r-in); background: var(--card); }
+.mcp-app:focus-within, .mcp-app:focus { border-color: var(--green-solid); }
+.mcp-app[inert] { opacity: 0.5; }
+.mcp .asks { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 8px 12px; border-radius: var(--r-in); background: var(--gold-row); font-size: 13.5px; }
+.mcp .asks span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mcp .app-head + .notice, .mcp .app-head + .quiet { margin-top: 10px; }
+.mcp .app-steps { max-height: 180px; overflow-y: auto; font-size: 13px; }
+.mcp .app-steps .line { display: flex; gap: 12px; padding: 4px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.mcp .app-steps .line span { color: var(--soft); }
+.mcp .app-steps .error span { color: var(--bad); }
+/* Questions of an app stay at the top of the window, away from the frames. The buttons are below all of the text. */
+.st-key-app-asks { position: sticky; top: 52px; z-index: 45; max-height: calc(100vh - 170px); overflow-y: auto; padding: 2px; }
+.mcp .late footer { animation: late 1s step-end; }
+@keyframes late { from { opacity: 0.4; } }

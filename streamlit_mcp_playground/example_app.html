@@ -1,0 +1,95 @@
+<!doctype html>
+<!-- The MCP App of the tool list_loans. No library and nothing from the internet: it speaks the messages of the
+     specification itself, so it also shows how little an app needs. -->
+<meta charset="utf-8">
+<title>Loans</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 14px 16px; background: var(--color-background-primary, Canvas); color: var(--color-text-primary, CanvasText); font: 14px/20px var(--font-sans, sans-serif); }
+  h1 { margin: 0 0 8px; font-size: 15px; }
+  ul { margin: 0; padding: 0; list-style: none; }
+  li { display: flex; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--color-border-primary, #ccc); }
+  li div { flex: 1; min-width: 0; }
+  b, small { display: block; }
+  small, #said { color: var(--color-text-secondary, GrayText); font-size: 13px; }
+  button { height: 30px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--color-background-info, #dcefe8); color: var(--color-text-info, #0e6b57); font: 600 13px var(--font-sans, sans-serif); cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #said { min-height: 20px; margin: 8px 0 0; }
+</style>
+<h1>Loans</h1>
+<ul></ul>
+<p id="said" role="status"></p>
+<script>
+  // Messages to the host, and its answers.
+  const waiting = new Map();
+  let number = 0;
+  const send = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const ask = (method, params) => new Promise((resolve, reject) => {
+    waiting.set(++number, { resolve, reject });
+    send({ id: number, method, params });
+  });
+  addEventListener("message", ({ source, data }) => {
+    if (source !== parent || data?.jsonrpc !== "2.0") return;
+    if (!data.method) {
+      const { resolve, reject } = waiting.get(data.id) ?? {};
+      waiting.delete(data.id);
+      return data.error ? reject?.(new Error(data.error.message)) : resolve?.(data.result);
+    }
+    if (data.method === "ui/notifications/tool-result") draw(data.params);
+    if (data.method === "ui/notifications/host-context-changed") look(data.params);
+    if (data.method === "ui/resource-teardown" || data.method === "ping") send({ id: data.id, result: {} });
+  });
+
+  const said = document.getElementById("said");
+  const make = (tag, ...parts) => {
+    const element = document.createElement(tag);
+    element.append(...parts);
+    return element;
+  };
+
+  function look({ theme, styles }) {
+    if (theme) document.documentElement.style.colorScheme = theme;
+    for (const [name, value] of Object.entries(styles?.variables ?? {})) {
+      document.documentElement.style.setProperty(name, value);
+    }
+  }
+
+  function draw({ structuredContent, isError }) {
+    const loans = structuredContent?.loans ?? [];
+    said.textContent = isError ? "The loans could not be read." : loans.length ? "" : "No loans.";
+    document.querySelector("ul").replaceChildren(...loans.map(row));
+  }
+
+  function row(loan) {
+    const due = make("small", loan.holds ? `Due ${loan.due}. ${loan.holds} people wait for it.` : `Due ${loan.due}`);
+    const button = make("button", "Renew");
+    button.title = `Renew ${loan.title} for 3 weeks`;
+    button.onclick = async () => {
+      button.disabled = true;
+      said.textContent = "Waiting for your answer outside this app";
+      try {
+        const result = await ask("tools/call", { name: "renew_loan", arguments: { loan_id: loan.loan_id, weeks: 3 } });
+        if (result.isError) said.textContent = result.content[0].text;
+        else {
+          due.textContent = `Due ${result.structuredContent.due}`;
+          said.textContent = `Renewed ${loan.title}.`;
+        }
+      } catch (error) {
+        said.textContent = error.message;
+      }
+      button.disabled = false;
+    };
+    return make("li", make("div", make("b", loan.title), due), ...(loan.holds ? [] : [button]));
+  }
+
+  const size = () => send({
+    method: "ui/notifications/size-changed",
+    params: { width: document.body.scrollWidth, height: document.documentElement.getBoundingClientRect().height },
+  });
+  const appInfo = { name: "library-loans", version: "1" };
+  ask("ui/initialize", { protocolVersion: "2026-01-26", appInfo, appCapabilities: {} }).then(({ hostContext }) => {
+    look(hostContext ?? {});
+    send({ method: "ui/notifications/initialized", params: {} });
+    new ResizeObserver(size).observe(document.documentElement);
+  });
+</script>
